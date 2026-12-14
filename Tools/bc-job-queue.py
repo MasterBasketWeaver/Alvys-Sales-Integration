@@ -58,14 +58,17 @@ def save_state(state):
 
 
 def content_frame(page):
-    best, size = page.main_frame, 0
+    # The frame holding the grid, not the one with the most text: the Office shell can put a long
+    # inline script into the outer page's text, which then outweighs the grid's frame.
+    best, score = page.main_frame, (0, 0)
     for fr in page.frames:
         try:
+            headers = fr.locator("table thead th[abbr]").count()
             n = len(fr.inner_text("body", timeout=3000))
         except Exception:
             continue
-        if n > size:
-            best, size = fr, n
+        if (headers, n) > score:
+            best, score = fr, (headers, n)
     return best
 
 
