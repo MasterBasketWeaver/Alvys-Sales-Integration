@@ -13,6 +13,7 @@ Build, publish and BC-session tooling for the Alvys AL projects.
 | `bc-job-queue.py show\|hold\|resume [--company NAME]` | Shows, holds or resumes the Alvys job queue entries (codeunits 80800..80849) in one company of `BC_ENV`, by default Texas Transportation Group, through page 672 in the web client (BC has no API for job queue entries). `hold` records the Ready entries it holds in `held-job-queues.json` in the project root, and `resume` sets only those back to Ready. |
 | `bc-publish-tests-production.py [--force-sync]` | Build the test app with the `PRODUCTION` preprocessor symbol and install it as a PTE in `BC_ENV` (default `Production`). Regenerates codeunit "BAASIT Test Dispatch" from the `[Test]` procedures first; see *Testing in production* below. Remove it from Production again once the run is done. |
 | `bc-token-race-test.py [--sessions N] [--rounds N]` | Refreshes the Alvys access token from several BC sessions at once through the test app's setup API page (89960) and reports any that fail. A save over a setup row another session had changed gave "Sorry, we just updated this page" and stopped the settlement poll's job queue entry in Production (2026-10-22). An AL test can't catch this: BC doesn't raise the conflict inside one transaction. |
+| `bc-entries.py <entitySet> [--filter F] [--orderby O] [--top N] [--select a,b] [--json]` | Reads `alvysSalesEntries`, `alvysDeductions` or `fleetrockEntries` through the apps' read-only API pages (GET only, follows `@odata.nextLink`) in `BC_ENV` / `BC_COMPANY`, both required. Prints a table, or the full rows with `--json`. See *Reading the entry tables* below. |
 | `bc-symbols.py [project-path]` | Download `.app` symbols into the project's `.alpackages`. Defaults to the App project. |
 | `bc_auth.py` | OAuth device-code flow with a persistent token cache. `get_access_token()` is imported by the two scripts above. |
 | `project_paths.py` | Resolves `TOOLS`, `REPO` and `PROJECT_ROOT`. Use it for anything kept out of git. |
@@ -46,6 +47,28 @@ the Tanager tooling in `~/work/clients/tanager`) for the BC web sign-in, and
 `fleetrock-test-customer-*` / `fleetrock-test-vendor-*` (`-user`, `-password`, `-api-key`) for
 test.fleetrock.com. `fleetrock-customer-*`, `fleetrock-vendor-*` and `fleetrock-admin-*` are the
 www.fleetrock.com accounts.
+
+## Reading the entry tables
+
+Alvys Sales Integration 27.0.1.6 and Fleetrock Integration 27.0.1.9 ship read-only API pages for their
+entry tables, so scripts read them directly instead of through a temporary page web service (page 810):
+
+| Entity set | Page | Table | URL under `https://api.businesscentral.dynamics.com/v2.0/{tenant}/{env}/` |
+| --- | --- | --- | --- |
+| `alvysSalesEntries` | 80849 "BAASI Alvys Sales Entry API" | "BAASI Alvys Sales Entry" | `api/bryana/alvys/v1.0/companies({companyId})/alvysSalesEntries` |
+| `alvysDeductions` | 80848 "BAASI Alvys Deduction API" | "BAASI Alvys Deduction" | `api/bryana/alvys/v1.0/companies({companyId})/alvysDeductions` |
+| `fleetrockEntries` | 80049 "FRI Import/Export Entry API" | "FRI Import/Export Entry" | `api/bryana/fleetrock/v1.0/companies({companyId})/fleetrockEntries` |
+
+Each page carries the fields its list page shows (camelCase, e.g. `entryNo`, `errorMessage`,
+`settlementPosted`) plus `systemId` (the key), `systemCreatedAt` and `systemModifiedAt`; the Alvys
+Sales Entry blobs come as text in `requestBody` and `errorStack`. Filter and sort on the server:
+
+    BC_ENV=MCSandbox_09222026 BC_COMPANY="Alvy's Test" Tools/bc-entries.py alvysSalesEntries \
+        --filter "errorMessage ne ''" --orderby "entryNo desc" --top 20 --select entryNo,systemCreatedAt,errorMessage
+
+An environment only has these pages once those app versions are installed there. Until they are
+released to Production, reading these tables in Production still needs a temporary page web service
+(page 810, `ZZClaude_<Name>`, deleted again afterwards; see `~/work/CLAUDE.md`).
 
 ## Testing
 
