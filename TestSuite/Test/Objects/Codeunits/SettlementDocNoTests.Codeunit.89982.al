@@ -30,6 +30,7 @@ codeunit 89982 "BAASIT Settlement Doc No Tests"
         // the two settlements after it post under the series' next numbers, in order, and the stuck
         // line posts later under the number it was given. No payment shares a Document No.
         Initialize(GenJournalBatch);
+        GenJournalBatch.TestField("No. Series");
         RequireManualNos(GenJournalBatch);
         WasAutoPost := SetAutoPostDeductions(true);
         InvoiceNos := OpenPostedInvoiceNos(3);
@@ -92,6 +93,7 @@ codeunit 89982 "BAASIT Settlement Doc No Tests"
         // already posted. The next settlement passes over the posted number instead of posting a
         // second payment under it, and the series moves past both.
         Initialize(GenJournalBatch);
+        GenJournalBatch.TestField("No. Series");
         // The premise needs the line's number to be the posted one, as in Production.
         GenJournalBatch.TestField("Posting No. Series", '');
         WasAutoPost := SetAutoPostDeductions(true);
@@ -123,7 +125,7 @@ codeunit 89982 "BAASIT Settlement Doc No Tests"
 #endif
     procedure BatchWithoutNoSeriesNumbersOnFromItsLastLine()
     var
-        GenJournalBatch: Record "Gen. Journal Batch";
+        GenJournalBatch, SavedGenJournalBatch : Record "Gen. Journal Batch";
         AlvysDeduction: Record "BAASI Alvys Deduction";
         WasAutoPost: Boolean;
     begin
@@ -131,6 +133,7 @@ codeunit 89982 "BAASIT Settlement Doc No Tests"
         // page does, passing over a number another line already has.
         Initialize(GenJournalBatch);
         WasAutoPost := SetAutoPostDeductions(false);
+        SavedGenJournalBatch := GenJournalBatch;
         RemoveNoSeries(GenJournalBatch);
 
         // [GIVEN] The batch's last line is numbered ...0001 and an earlier one already has ...0002
@@ -144,6 +147,7 @@ codeunit 89982 "BAASIT Settlement Doc No Tests"
         // [THEN] It took the first free number after the last line
         Assert.AreEqual('BAASITDOC0003', SettlementLineDocumentNo(AlvysDeduction.Id), 'The settlement should take the first number after the last line that no other line has.');
 
+        RestoreNoSeries(SavedGenJournalBatch);
         SetAutoPostDeductions(WasAutoPost);
     end;
 
@@ -152,7 +156,7 @@ codeunit 89982 "BAASIT Settlement Doc No Tests"
 #endif
     procedure EmptyBatchWithoutNoSeriesRefusesSettlement()
     var
-        GenJournalBatch: Record "Gen. Journal Batch";
+        GenJournalBatch, SavedGenJournalBatch : Record "Gen. Journal Batch";
         AlvysDeduction: Record "BAASI Alvys Deduction";
         GenJournalLine: Record "Gen. Journal Line";
         ErrorText: Text;
@@ -163,6 +167,7 @@ codeunit 89982 "BAASIT Settlement Doc No Tests"
         // than leaving a line without a number that cannot post.
         Initialize(GenJournalBatch);
         WasAutoPost := SetAutoPostDeductions(false);
+        SavedGenJournalBatch := GenJournalBatch;
         RemoveNoSeries(GenJournalBatch);
 
         // [WHEN] A settlement is applied
@@ -177,6 +182,7 @@ codeunit 89982 "BAASIT Settlement Doc No Tests"
         AlvysDeduction.Get(AlvysDeduction."Entry No.");
         Assert.IsFalse(AlvysDeduction."Settlement Applied", 'A settlement that could not be numbered should stay for the next run.');
 
+        RestoreNoSeries(SavedGenJournalBatch);
         SetAutoPostDeductions(WasAutoPost);
     end;
 
@@ -317,6 +323,16 @@ codeunit 89982 "BAASIT Settlement Doc No Tests"
         GenJournalBatch.Modify();
     end;
 
+    local procedure RestoreNoSeries(var SavedGenJournalBatch: Record "Gen. Journal Batch")
+    var
+        GenJournalBatch: Record "Gen. Journal Batch";
+    begin
+        GenJournalBatch.Get(SavedGenJournalBatch."Journal Template Name", SavedGenJournalBatch.Name);
+        GenJournalBatch."No. Series" := SavedGenJournalBatch."No. Series";
+        GenJournalBatch."Posting No. Series" := SavedGenJournalBatch."Posting No. Series";
+        GenJournalBatch.Modify();
+    end;
+
     local procedure InsertBatchLine(var GenJournalBatch: Record "Gen. Journal Batch"; LineNo: Integer; DocumentNo: Code[20])
     var
         GenJournalLine: Record "Gen. Journal Line";
@@ -424,7 +440,9 @@ codeunit 89982 "BAASIT Settlement Doc No Tests"
     end;
 
     /// <summary>
-    /// The settlement journal is company setup and is required, not seeded. The batch is emptied:
+    /// The settlement journal is company setup and is required, not seeded. Its No. Series is
+    /// required only by the tests that number from it: codeunit isolation keeps data between tests,
+    /// so a test that clears the series would otherwise fail the next one here. The batch is emptied:
     /// posting a settlement posts only its own line, but the numbering tests read what is in it.
     /// </summary>
     local procedure Initialize(var GenJournalBatch: Record "Gen. Journal Batch")
@@ -437,7 +455,6 @@ codeunit 89982 "BAASIT Settlement Doc No Tests"
         AlvysSetup.TestField("Payment Journal Batch");
         AlvysSetup.TestField("Bal. Account No.");
         GenJournalBatch.Get(AlvysSetup."Payment Journal Template", AlvysSetup."Payment Journal Batch");
-        GenJournalBatch.TestField("No. Series");
 
         GenJournalLine.SetRange("Journal Template Name", GenJournalBatch."Journal Template Name");
         GenJournalLine.SetRange("Journal Batch Name", GenJournalBatch.Name);
