@@ -1050,14 +1050,15 @@ codeunit 89960 "BAASIT Alvys Sales Tests"
 #if not PRODUCTION
     [Test]
 #endif
-    procedure SettlementOnClosedInvoiceIsRefused()
+    procedure SettlementOnClosedInvoiceCountsAsSettled()
     var
         AlvysDeduction: Record "BAASI Alvys Deduction";
         AlvysEntry: Record "BAASI Alvys Sales Entry";
         GenJnlLine: Record "Gen. Journal Line";
     begin
         // [SCENARIO] An invoice that is already paid off has no receivable left to apply a
-        // settlement to, so the settlement is logged with the reason and left unapplied.
+        // settlement to, so the settlement counts as done: logged once, nothing written to the
+        // journal, and out of the poll's reach.
         Initialize();
         RequireJournalSetup();
 
@@ -1068,14 +1069,15 @@ codeunit 89960 "BAASIT Alvys Sales Tests"
         AlvysSettlementPoll.ApplySettledDeduction(AlvysDeduction);
         AlvysSettlementPoll.ApplySettledDeduction(AlvysDeduction);
 
-        // [THEN] The reason is logged once, no journal line is written and the deduction stays unapplied
+        // [THEN] It is logged once, no journal line is written and the deduction counts as settled
         AlvysEntry.SetRange("Deduction Id", AlvysDeduction.Id);
-        Assert.AreEqual(1, AlvysEntry.Count(), 'A refusal repeated on the next run should not be logged again.');
+        Assert.AreEqual(1, AlvysEntry.Count(), 'The closed invoice should be logged once.');
         AlvysEntry.FindFirst();
-        Assert.IsTrue(AlvysEntry."Error Message".Contains('has already been closed'), StrSubstNo('The entry should say the invoice is closed: %1', AlvysEntry."Error Message"));
+        Assert.IsTrue(AlvysEntry."Error Message".Contains('was already closed'), StrSubstNo('The entry should say the invoice is closed: %1', AlvysEntry."Error Message"));
         GenJnlLine.SetRange("BAASI Alvys Deduction Id", AlvysDeduction.Id);
         Assert.IsTrue(GenJnlLine.IsEmpty(), 'No journal line should be written for a closed invoice.');
-        Assert.IsFalse(AlvysDeduction."Settlement Applied", 'A refused settlement should not be marked applied.');
+        Assert.IsTrue(AlvysDeduction."Settlement Applied", 'A deduction on a closed invoice should leave the poll''s work.');
+        Assert.IsTrue(AlvysDeduction."Invoice Already Closed", 'The deduction should say its invoice was already closed.');
 
         CleanUpDeduction(AlvysDeduction.Id);
     end;

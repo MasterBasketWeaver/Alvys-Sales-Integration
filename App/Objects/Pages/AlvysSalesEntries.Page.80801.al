@@ -56,6 +56,13 @@ page 80801 "BAASI Alvys Sales Entries"
                         Rec.DisplayErrorMessage();
                     end;
                 }
+                field("Failure Count"; Rec."Failure Count") { }
+                field("Last Failed At"; Rec."Last Failed At") { }
+                field("Resolved At"; Rec."Resolved At") { }
+                field("Failure Key"; Rec."Failure Key")
+                {
+                    Visible = false;
+                }
             }
         }
     }

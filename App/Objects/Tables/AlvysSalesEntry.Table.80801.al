@@ -55,6 +55,29 @@ table 80801 "BAASI Alvys Sales Entry"
             Editable = false;
             Tooltip = 'The Alvys deduction a settlement entry was logged for.';
         }
+        // What a repeated failure is recognised by: the error text cannot be, as an Alvys 500 carries
+        // a new trace id every time.
+        field(14; "Failure Key"; Text[250])
+        {
+            Editable = false;
+            Tooltip = 'The Alvys call that failed, as its method and address without the query string. Further failures of the same call are counted on this entry until the call works again.';
+        }
+        field(15; "Failure Count"; Integer)
+        {
+            Editable = false;
+            BlankZero = true;
+            Tooltip = 'How many times the call or settlement has failed in a row since this entry was logged. Repeats are counted here rather than logged as new entries.';
+        }
+        field(16; "Last Failed At"; DateTime)
+        {
+            Editable = false;
+            Tooltip = 'The date and time of the latest failure counted on this entry.';
+        }
+        field(17; "Resolved At"; DateTime)
+        {
+            Editable = false;
+            Tooltip = 'The date and time the failed call first worked again. Blank while it is still failing. A failure after this starts a new entry.';
+        }
     }
 
     keys
@@ -65,6 +88,7 @@ table 80801 "BAASI Alvys Sales Entry"
         }
         key(K1; Direction) { }
         key(K2; "Deduction Id") { }
+        key(K3; "Failure Key", "Resolved At") { }
     }
 
 
