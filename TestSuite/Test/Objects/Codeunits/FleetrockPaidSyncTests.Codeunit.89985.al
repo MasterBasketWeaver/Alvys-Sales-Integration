@@ -337,6 +337,14 @@ codeunit 89985 "BAASIT Fleetrock Paid Sync"
         GenJnlLine.Validate("Applies-to Doc. Type", GenJnlLine."Applies-to Doc. Type"::Invoice);
         GenJnlLine.Validate("Applies-to Doc. No.", SalesInvHeader."No.");
         GenJnlLine.Modify(true);
+        Assert.IsTrue(GenJnlLine.IsApplied(), StrSubstNo('The payment line should be applied to invoice %1.', SalesInvHeader."No."));
+
+        // Gen. Jnl.-Post Batch raises OnBeforeCode before it filters to the line's batch, and
+        // Nalashaa ApplicationCheckJournals refuses the posting there if any line its record's
+        // filters reach is unapplied; unfiltered, that is every journal line in the company. The
+        // journal page passes its batch filters, so the record carries them here too.
+        GenJnlLine.SetRange("Journal Template Name", AlvysSetup."Payment Journal Template");
+        GenJnlLine.SetRange("Journal Batch Name", AlvysSetup."Payment Journal Batch");
 
         // Codeunit.Run rolls its own work back on failure, so the line is committed first; test
         // isolation still rolls the run back afterwards.
@@ -382,6 +390,7 @@ codeunit 89985 "BAASIT Fleetrock Paid Sync"
     var
         PaymentEntry, InvoiceEntry : Record "Cust. Ledger Entry";
         ApplyUnapplyParameters: Record "Apply Unapply Parameters";
+        GLSetup: Record "General Ledger Setup";
         CustEntryApplyPostedEntries: Codeunit "CustEntry-Apply Posted Entries";
         ApplicationId: Code[50];
     begin
@@ -400,6 +409,13 @@ codeunit 89985 "BAASIT Fleetrock Paid Sync"
         Codeunit.Run(Codeunit::"Cust. Entry-Edit", PaymentEntry);
 
         ApplyUnapplyParameters."Document No." := PaymentEntry."Document No.";
+        // What the Apply Customer Entries page asks for when the company makes journal templates
+        // mandatory.
+        GLSetup.Get();
+        if GLSetup."Journal Templ. Name Mandatory" then begin
+            ApplyUnapplyParameters."Journal Template Name" := GLSetup."Apply Jnl. Template Name";
+            ApplyUnapplyParameters."Journal Batch Name" := GLSetup."Apply Jnl. Batch Name";
+        end;
         Assert.IsTrue(CustEntryApplyPostedEntries.Apply(PaymentEntry, ApplyUnapplyParameters), 'The payment should apply to the invoice.');
         Assert.IsFalse(InvoiceIsOpen(SalesInvHeader), 'The application should close the invoice.');
     end;
