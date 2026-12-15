@@ -155,6 +155,13 @@ table 80802 "BAASI Alvys Deduction"
             Editable = false;
             Tooltip = 'The description the deduction has in Alvys, refreshed by the settlement poll. It can differ from the Description Business Central sent when the deduction has been edited in Alvys. The statement that paid the deduction is found by this description, or by the Description when this one is blank or no statement line carries it.';
         }
+        // Set together with "Settlement Applied", which is what takes the deduction out of the
+        // poll's work; this says that nothing was written to the journal for it.
+        field(40; "Invoice Already Closed"; Boolean)
+        {
+            Editable = false;
+            Tooltip = 'Whether the posted sales invoice was already closed, for instance paid by hand, when Alvys settled the deduction. The settlement then counts as done: nothing is written to the payment journal, and an Alvys sales entry records it.';
+        }
     }
 
     keys
