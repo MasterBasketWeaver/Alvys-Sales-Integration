@@ -116,7 +116,10 @@ def set_entity(page, value="Owner Op."):
     """Switch the Driver/Owner Op./Truck selector. It is a button[role=combobox] whose popup
     options are not clickable text nodes, so the choice is made with the keyboard: open it, step
     down to the wanted option, and commit."""
-    ctl = page.locator('button[role="combobox"]').first
+    # Matched by its options: since December 2026 the side menu's organization switcher is also a
+    # button[role=combobox], and it comes first on the page.
+    entity_names = "|".join(re.escape(name) for name in ENTITY_ORDER)
+    ctl = page.locator('button[role="combobox"]').filter(has_text=re.compile(rf"^\s*({entity_names})")).first
     if not ctl.count():
         return False
     try:
