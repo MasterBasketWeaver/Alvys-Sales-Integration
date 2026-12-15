@@ -16,6 +16,8 @@ permissionset 80800 "BAASI Alvys Perms."
         page "BAASI Alvys Sales Entries" = X,
         page "BAASI Alvys Sales Setup" = X,
         page "BAASI Alvys Deductions" = X,
+        page "BAASI Alvys Sales Entry API" = X,
+        page "BAASI Alvys Deduction API" = X,
         // page "BAASI Alvys Apply Ded. API" = X,
         codeunit "BAASI Alvys Sales Mgt." = X,
         codeunit "BAASI Alvys Settlement Poll" = X,
