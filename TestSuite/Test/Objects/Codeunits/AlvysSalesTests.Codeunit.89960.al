@@ -2630,8 +2630,10 @@ codeunit 89960 "BAASIT Alvys Sales Tests"
         MultiEntryNo := InsertProbeDeduction(Items, 'PSI-PROBE02 FR Repair Order 99902', -300, false);
         WholeEntryNo := InsertProbeDeduction(Items, 'PSI-PROBE03 FR Repair Order 99903', -25, true);
 
-        // [WHEN] The poll refreshes them from the live search and links them to the live statements
-        AlvysSettlementPoll.RefreshFromSearch(Items);
+        // [WHEN] The poll refreshes them from the live search and links them to the live statements.
+        // The fixture predates the setup's "Ignore Deductions Before", so the refresh is run with no
+        // cutoff.
+        AlvysSettlementPoll.RefreshFromSearch(Items, 0D);
         Deductions.SetFilter("Entry No.", '>=%1', SingleEntryNo);
         Deductions.SetRange("Is Paid", true);
         Deductions.SetRange("Split in Alvys", false);

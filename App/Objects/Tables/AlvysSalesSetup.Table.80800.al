@@ -93,6 +93,12 @@ table 80800 "BAASI Alvys Sales Setup"
             DataClassification = CustomerContent;
             Tooltip = 'Specifies whether the payment journal batch is posted as soon as a settled deduction imported into it.';
         }
+        field(15; "Deduction Cutoff Date"; Date)
+        {
+            Caption = 'Ignore Deductions Before';
+            DataClassification = CustomerContent;
+            Tooltip = 'Specifies a date before which deductions are left out of the settlement poll: Alvys is not searched for them, and they are not refreshed, linked to statements or applied, nor do they keep an inactive truck''s dimension value from being blocked. Deductions with no date are not affected. Leave it blank to include every deduction.';
+        }
     }
     keys
     {
@@ -101,6 +107,35 @@ table 80800 "BAASI Alvys Sales Setup"
             Clustered = true;
         }
     }
+
+    trigger OnInsert()
+    begin
+        if Rec."Deduction Cutoff Date" = 0D then
+            Rec."Deduction Cutoff Date" := InitialDeductionCutoffDate();
+    end;
+
+    /// <summary>
+    /// The cutoff a setup starts with, chosen by the user: without one, a deduction that never
+    /// settles in Alvys holds the start of every deduction search back for good.
+    /// </summary>
+    procedure InitialDeductionCutoffDate(): Date
+    begin
+        exit(20261001D);
+    end;
+
+    /// <summary>
+    /// Gives the setup the initial cutoff when it has none. Returns whether it was set.
+    /// </summary>
+    internal procedure SetInitialDeductionCutoffDate(): Boolean
+    begin
+        if not Rec.Get() then
+            exit(false);
+        if Rec."Deduction Cutoff Date" <> 0D then
+            exit(false);
+        Rec."Deduction Cutoff Date" := InitialDeductionCutoffDate();
+        Rec.Modify();
+        exit(true);
+    end;
 
     /// <summary>
     /// A driver imported into the truck dimension would be sent to Alvys as a truck number.

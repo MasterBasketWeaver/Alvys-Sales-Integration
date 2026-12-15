@@ -59,6 +59,7 @@ codeunit 80807 "BAASI Alvys Driver/Truck Imp."
     /// </summary>
     internal procedure ImportTrucks(DimensionCode: Code[20]; var TrucksArray: JsonArray; var FleetrockUnits: JsonArray; var FleetrockDrivers: JsonArray)
     var
+        AlvysSetup: Record "BAASI Alvys Sales Setup";
         DimValue, OldDimValue : Record "Dimension Value";
         TruckObj: JsonObject;
         T: JsonToken;
@@ -66,7 +67,10 @@ codeunit 80807 "BAASI Alvys Driver/Truck Imp."
         AlvysID: Code[50];
         TruckCode: Code[20];
         Inactive, Block, IsNew : Boolean;
+        CutoffDate: Date;
     begin
+        if AlvysSetup.Get() then
+            CutoffDate := AlvysSetup."Deduction Cutoff Date";
         foreach T in TrucksArray do begin
             TruckObj := T.AsObject();
             AlvysID := AlvysIDOf(TruckObj);
@@ -83,7 +87,7 @@ codeunit 80807 "BAASI Alvys Driver/Truck Imp."
                 FleetrockMgt.SetDimensionValueDriverName(DimValue, DimValue.Code, FleetrockUnits, FleetrockDrivers);
                 Block := Inactive;
                 if Block then
-                    if TruckAwaitsSettlement(DimValue) then
+                    if TruckAwaitsSettlement(DimValue, CutoffDate) then
                         Block := false;
                 SaveDimValue(DimValue, OldDimValue, Block, IsNew);
             end;
@@ -126,10 +130,22 @@ codeunit 80807 "BAASI Alvys Driver/Truck Imp."
     /// A deduction split in Alvys is left out: its parts are deductions of their own and carry
     /// the settlement.
     /// </summary>
-    local procedure TruckAwaitsSettlement(var DimensionValue: Record "Dimension Value"): Boolean
+    local procedure TruckAwaitsSettlement(var DimensionValue: Record "Dimension Value"; CutoffDate: Date): Boolean
+    begin
+        // Already applied: its payment line waits in the journal, whatever the deduction's date.
+        if HasUnpostedSettlement(DimensionValue, true, 0D) then
+            exit(true);
+        // Not applied yet: the poll never applies one dated before the cutoff, so such a deduction
+        // would keep the truck from being blocked for good.
+        exit(HasUnpostedSettlement(DimensionValue, false, CutoffDate));
+    end;
+
+    local procedure HasUnpostedSettlement(var DimensionValue: Record "Dimension Value"; SettlementApplied: Boolean; CutoffDate: Date): Boolean
     var
         AlvysDeduction: Record "BAASI Alvys Deduction";
     begin
+        AlvysDeduction.SetRange("Settlement Applied", SettlementApplied);
+        AlvysDeduction.SetCutoffFilter(CutoffDate);
         AlvysDeduction.SetFilter("Posted Document No.", '<>%1', '');
         AlvysDeduction.SetRange("Split in Alvys", false);
         AlvysDeduction.SetRange("Settlement Posted", false);
