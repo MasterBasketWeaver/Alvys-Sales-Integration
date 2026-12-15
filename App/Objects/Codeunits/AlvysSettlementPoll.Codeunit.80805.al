@@ -13,16 +13,25 @@ codeunit 80805 "BAASI Alvys Settlement Poll"
     begin
         // How the job queue reaches the poll. A scheduled run must not lose the rest of its work to
         // one deduction Business Central or another extension refuses, so it logs what stopped that
-        // one and carries on. A run started by hand from the setup page calls PollSettledDeductions
-        // directly, leaving this false, so whoever pressed the action is shown the error instead.
+        // one and carries on. Nor may it end in an error because Alvys failed: a recurring job queue
+        // entry that errors is retried a few times and then left in Error, where it never runs
+        // again. So it logs the failure and ends normally, and the next run tries again. A run
+        // started by hand from the setup page calls PollSettledDeductions directly, leaving this
+        // false, so whoever pressed the action is shown the error instead.
         ScheduledRun := true;
         PollSettledDeductions();
     end;
 
     procedure PollSettledDeductions()
     begin
+        Clear(StatementsLookedUp);
+        AlvysUnavailable := false;
         RefreshPaidDeductions();
-        LinkPaidDeductionsToStatements();
+        // Before the statements are searched, so a deduction that will never be applied is not
+        // searched for.
+        SettleDeductionsOnClosedInvoices();
+        if not AlvysUnavailable then
+            LinkPaidDeductionsToStatements();
         ApplySettledDeductions();
     end;
 
@@ -48,8 +57,11 @@ codeunit 80805 "BAASI Alvys Settlement Poll"
         until AlvysDeduction.Next() = 0;
 
         // Left open-ended: the parts of a split deduction can be edited onto a later date than the
-        // deduction Business Central raised.
-        CollectDeductions(EarliestDate, Items);
+        // deduction Business Central raised. A search cut short is not used: a deduction missing
+        // from it would be taken for one split in Alvys.
+        if not CollectDeductions(EarliestDate, Items) then
+            exit;
+        AlvysSalesMgt.DeductionSearchWorked();
         RefreshFromSearch(Items);
     end;
 
@@ -58,7 +70,7 @@ codeunit 80805 "BAASI Alvys Settlement Poll"
     /// the Ids it gets back against the deductions it was asking about. Unpaid deductions are
     /// collected too: an unpaid part is what says a split deduction is only partly settled.
     /// </summary>
-    local procedure CollectDeductions(StartDate: Date; var Items: JsonArray)
+    local procedure CollectDeductions(StartDate: Date; var Items: JsonArray): Boolean
     var
         ResponseObj: JsonObject;
         ItemsArray: JsonArray;
@@ -67,18 +79,13 @@ codeunit 80805 "BAASI Alvys Settlement Poll"
         PageNo, Read, Total : Integer;
     begin
         repeat
-            if not AlvysSalesMgt.SearchDeductions(StartDate, 0D, true, PageNo, SearchPageSize(), ResponseObj, ErrorText) then begin
-                // The error below rolls the logged entry back with it; a scheduled run has nobody
-                // watching, so keep the record of why the poll stopped.
-                if ScheduledRun then
-                    Commit();
-                Error(ErrorText);
-            end;
+            if not AlvysSalesMgt.SearchDeductions(StartDate, 0D, true, PageNo, SearchPageSize(), ResponseObj, ErrorText) then
+                exit(AlvysCallFailed(ErrorText));
             if not ResponseObj.Get('Items', JsonTkn) then
-                exit;
+                exit(true);
             ItemsArray := JsonTkn.AsArray();
             if ItemsArray.Count() = 0 then
-                exit;
+                exit(true);
             Total := JsonMgt.GetJsonValueAsInteger(ResponseObj, 'Total');
             foreach JsonTkn in ItemsArray do begin
                 Items.Add(JsonTkn);
@@ -86,6 +93,22 @@ codeunit 80805 "BAASI Alvys Settlement Poll"
             end;
             PageNo += 1;
         until Read >= Total;
+        exit(true);
+    end;
+
+    /// <summary>
+    /// What a failed Alvys call does to the run. One started by hand shows the error. A scheduled
+    /// one keeps the logged entry and makes no further Alvys calls: Alvys being down costs every
+    /// call a 100 s timeout, so the run does what it can without Alvys and ends normally, and the
+    /// next run tries again.
+    /// </summary>
+    local procedure AlvysCallFailed(ErrorText: Text): Boolean
+    begin
+        if not ScheduledRun then
+            Error(ErrorText);
+        AlvysUnavailable := true;
+        Commit();
+        exit(false);
     end;
 
     /// <summary>
@@ -239,7 +262,9 @@ codeunit 80805 "BAASI Alvys Settlement Poll"
     /// <summary>
     /// Finds the settlement statement that paid each deduction in the set not yet linked to one,
     /// searching the statements of each owner operator involved. A deduction no statement lists --
-    /// one marked paid in Alvys without a statement -- is left unlinked and posts on the work date.
+    /// one marked paid in Alvys without a statement -- is left unlinked and posts on the work date,
+    /// but only in a run whose search of its owner operator's statements worked: until then it is
+    /// not known that no statement lists it.
     /// </summary>
     internal procedure LinkStatements(var AlvysDeduction: Record "BAASI Alvys Deduction")
     var
@@ -263,7 +288,11 @@ codeunit 80805 "BAASI Alvys Settlement Poll"
         until Unlinked.Next() = 0;
 
         foreach OwnerOperatorId in EarliestDates.Keys() do
-            CollectStatements(OwnerOperatorId, EarliestDates.Get(OwnerOperatorId), Statements);
+            if not AlvysUnavailable then
+                if CollectStatements(OwnerOperatorId, EarliestDates.Get(OwnerOperatorId), Statements) then
+                    StatementsLookedUp.Set(UpperCase(OwnerOperatorId), true);
+        if not AlvysUnavailable then
+            AlvysSalesMgt.StatementSearchWorked();
         MatchStatements(Unlinked, Statements);
     end;
 
@@ -274,7 +303,7 @@ codeunit 80805 "BAASI Alvys Settlement Poll"
     /// was generated. So the range is wide on both sides, and kept affordable by asking for one
     /// owner operator's statements at a time.
     /// </summary>
-    local procedure CollectStatements(OwnerOperatorId: Text; EarliestDeductionDate: Date; var Statements: JsonArray)
+    local procedure CollectStatements(OwnerOperatorId: Text; EarliestDeductionDate: Date; var Statements: JsonArray): Boolean
     var
         ResponseObj: JsonObject;
         ItemsArray: JsonArray;
@@ -283,16 +312,13 @@ codeunit 80805 "BAASI Alvys Settlement Poll"
         PageNo, Read, Total : Integer;
     begin
         repeat
-            if not AlvysSalesMgt.SearchDriverStatements(OwnerOperatorId, CalcDate('<-1Y>', EarliestDeductionDate), CalcDate('<+1Y>', Today()), PageNo, SearchPageSize(), ResponseObj, ErrorText) then begin
-                if ScheduledRun then
-                    Commit();
-                Error(ErrorText);
-            end;
+            if not AlvysSalesMgt.SearchDriverStatements(OwnerOperatorId, CalcDate('<-1Y>', EarliestDeductionDate), CalcDate('<+1Y>', Today()), PageNo, SearchPageSize(), ResponseObj, ErrorText) then
+                exit(AlvysCallFailed(ErrorText));
             if not ResponseObj.Get('Items', JsonTkn) then
-                exit;
+                exit(true);
             ItemsArray := JsonTkn.AsArray();
             if ItemsArray.Count() = 0 then
-                exit;
+                exit(true);
             Total := JsonMgt.GetJsonValueAsInteger(ResponseObj, 'Total');
             foreach JsonTkn in ItemsArray do begin
                 Statements.Add(JsonTkn);
@@ -300,6 +326,7 @@ codeunit 80805 "BAASI Alvys Settlement Poll"
             end;
             PageNo += 1;
         until Read >= Total;
+        exit(true);
     end;
 
     /// <summary>
@@ -416,13 +443,89 @@ codeunit 80805 "BAASI Alvys Settlement Poll"
 
         foreach EntryNo in EntryNos do
             if AlvysDeduction.Get(EntryNo) then
-                if ScheduledRun then begin
-                    ClearLastError();
-                    Commit();
-                    if not Codeunit.Run(Codeunit::"BAASI Apply Settled Deduction", AlvysDeduction) then
-                        LogFailedSettlement(EntryNo, GetLastErrorText(), GetLastErrorCallStack());
-                end else
-                    ApplySettledDeduction(AlvysDeduction);
+                if not AwaitsStatementSearch(AlvysDeduction) then
+                    if ScheduledRun then begin
+                        ClearLastError();
+                        Commit();
+                        if not Codeunit.Run(Codeunit::"BAASI Apply Settled Deduction", AlvysDeduction) then
+                            LogFailedSettlement(EntryNo, GetLastErrorText(), GetLastErrorCallStack());
+                    end else
+                        ApplySettledDeduction(AlvysDeduction);
+    end;
+
+    /// <summary>
+    /// Whether the deduction has to wait for a run that searches its owner operator's statements
+    /// successfully. Without a statement it would post on the work date, which is right only once it
+    /// is known that no statement lists it. A deduction with no owner operator cannot be searched
+    /// for at all and is not held.
+    /// </summary>
+    local procedure AwaitsStatementSearch(var AlvysDeduction: Record "BAASI Alvys Deduction"): Boolean
+    begin
+        if (AlvysDeduction."Statement No." <> 0) or (AlvysDeduction."Owner Operator Id" = '') then
+            exit(false);
+        exit(not StatementsLookedUp.ContainsKey(UpperCase(AlvysDeduction."Owner Operator Id")));
+    end;
+
+    /// <summary>
+    /// Takes the settled deductions whose invoices are already closed out of the poll's work. Nothing
+    /// is asked of Alvys for them, so this runs whether Alvys is reachable or not.
+    /// </summary>
+    local procedure SettleDeductionsOnClosedInvoices()
+    var
+        AlvysDeduction: Record "BAASI Alvys Deduction";
+        EntryNos: List of [Integer];
+        EntryNo: Integer;
+    begin
+        AlvysDeduction.SetRange("Is Paid", true);
+        AlvysDeduction.SetRange("Settlement Applied", false);
+        AlvysDeduction.SetRange("Split in Alvys", false);
+        AlvysDeduction.SetFilter("Posted Document No.", '<>%1', '');
+        // Gathered first: settling one takes it out of the Settlement Applied filter being read.
+        if AlvysDeduction.FindSet() then
+            repeat
+                EntryNos.Add(AlvysDeduction."Entry No.");
+            until AlvysDeduction.Next() = 0;
+        foreach EntryNo in EntryNos do
+            if AlvysDeduction.Get(EntryNo) then
+                SettleOnClosedInvoice(AlvysDeduction);
+    end;
+
+    /// <summary>
+    /// A deduction whose posted invoice was already closed, paid by hand or cancelled, has nothing
+    /// left to be applied to; applying it would be refused on every run for good. It counts as
+    /// settled: marked applied with nothing written to the journal, and logged once so someone can
+    /// check how the invoice was closed, as Alvys has taken the deduction from the owner operator
+    /// as well. Returns whether the invoice is closed.
+    /// </summary>
+    local procedure SettleOnClosedInvoice(var AlvysDeduction: Record "BAASI Alvys Deduction"): Boolean
+    var
+        AlvysEntry: Record "BAASI Alvys Sales Entry";
+        SalesInvHeader: Record "Sales Invoice Header";
+    begin
+        if AlvysDeduction."Invoice Already Closed" then
+            exit(true);
+        if not SalesInvHeader.Get(AlvysDeduction."Posted Document No.") then
+            exit(false);
+        SalesInvHeader.CalcFields(Closed);
+        if not SalesInvHeader.Closed then
+            exit(false);
+
+        AlvysDeduction."Invoice Already Closed" := true;
+        AlvysDeduction."Settlement Applied" := true;
+        AlvysDeduction."Settlement Applied At" := CurrentDateTime();
+        AlvysDeduction."Remaining Amount" := 0;
+        AlvysDeduction.Modify(true);
+        AlvysSalesMgt.UpdateSplitDeduction(AlvysDeduction."Entry No.");
+
+        AlvysEntry.Init();
+        AlvysSalesMgt.PrepareFailedSettlementEntry(AlvysEntry, AlvysDeduction, SettlementDate(AlvysDeduction), InvoiceClosedNotice(AlvysDeduction), '', 'GET', 'deductions/search');
+        AlvysSalesMgt.InsertSettlementEntry(AlvysEntry);
+        exit(true);
+    end;
+
+    local procedure InvoiceClosedNotice(var AlvysDeduction: Record "BAASI Alvys Deduction"): Text
+    begin
+        exit(StrSubstNo(InvoiceAlreadyClosedMsg, AlvysDeduction."Posted Document No.", AlvysDeduction.Id));
     end;
 
     /// <summary>
@@ -452,6 +555,8 @@ codeunit 80805 "BAASI Alvys Settlement Poll"
     var
         AlvysEntry: Record "BAASI Alvys Sales Entry";
     begin
+        if SettleOnClosedInvoice(AlvysDeduction) then
+            exit(InvoiceClosedNotice(AlvysDeduction));
         AlvysEntry.Init();
         AlvysSalesMgt.PrepareApplyDeductionEntry(AlvysEntry, AlvysDeduction, SettlementDate(AlvysDeduction), 'GET', 'deductions/search');
         AlvysSalesMgt.InsertSettlementEntry(AlvysEntry);
@@ -489,6 +594,9 @@ codeunit 80805 "BAASI Alvys Settlement Poll"
 
     var
         AlvysSalesMgt: Codeunit "BAASI Alvys Sales Mgt.";
-        ScheduledRun: Boolean;
         JsonMgt: Codeunit "BAAPI Json Mgt.";
+        // Upper-cased owner operator Ids whose statements this run searched successfully.
+        StatementsLookedUp: Dictionary of [Text, Boolean];
+        ScheduledRun, AlvysUnavailable : Boolean;
+        InvoiceAlreadyClosedMsg: Label 'Sales Invoice %1 was already closed when Alvys settled deduction %2, so the settlement counts as done and nothing was written to the payment journal. Check how the invoice was closed: Alvys has taken the deduction from the owner operator as well.', Comment = '%1 = Posted Sales Invoice No., %2 = Deduction Id';
 }

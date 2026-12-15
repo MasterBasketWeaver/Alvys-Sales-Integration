@@ -24,11 +24,31 @@ codeunit 80800 "BAASI Alvys Sales Mgt."
     end;
 
     procedure CheckToGetAccessToken(): Text
+    var
+        AccessToken, ErrorText : Text;
+    begin
+        if not TryGetAccessToken(AccessToken, ErrorText) then
+            Error(ErrorText);
+        exit(AccessToken);
+    end;
+
+    /// <summary>
+    /// The cached token while it is still valid, otherwise a new one. Never raises for a failed token
+    /// request, so a scheduled run can log it and end normally; the failure is logged here.
+    /// </summary>
+    local procedure TryGetAccessToken(var AccessToken: Text; var ErrorText: Text): Boolean
     begin
         GetAndCheckSetup();
-        if AlvysSetup.HasAccessToken() and (AlvysSetup."Access Token Expiry Date" <> 0DT) and (CurrentDateTime() < AlvysSetup."Access Token Expiry Date") then
-            exit(AlvysSetup.GetAccessToken());
-        exit(GetBearerToken(AlvysSetup));
+        if AlvysSetup.HasAccessToken() and (AlvysSetup."Access Token Expiry Date" <> 0DT) and (CurrentDateTime() < AlvysSetup."Access Token Expiry Date") then begin
+            AccessToken := AlvysSetup.GetAccessToken();
+            exit(true);
+        end;
+        exit(TryRefreshAccessToken(AlvysSetup, AccessToken, ErrorText));
+    end;
+
+    internal procedure TokenURL(): Text
+    begin
+        exit(TokenURLTok);
     end;
 
     procedure GetBearerToken(): Text
@@ -39,31 +59,42 @@ codeunit 80800 "BAASI Alvys Sales Mgt."
 
     procedure GetBearerToken(var AlvysSalesSetup: Record "BAASI Alvys Sales Setup"): Text
     var
-        RequestHeaders: HttpHeaders;
-        ContentHeaders: HttpHeaders;
+        AccessToken, ErrorText : Text;
+    begin
+        if not TryRefreshAccessToken(AlvysSalesSetup, AccessToken, ErrorText) then
+            Error(ErrorText);
+        exit(AccessToken);
+    end;
+
+    local procedure TryRefreshAccessToken(var AlvysSalesSetup: Record "BAASI Alvys Sales Setup"; var AccessToken: Text; var ErrorText: Text): Boolean
+    var
         JsonBody, ResponseObj : JsonObject;
         SendTime: DateTime;
         ExpiresIn: Integer;
         ExpiryDuration: Duration;
         RequestHeaderValues: Dictionary of [Text, Text];
-        AccessToken, ErrorText, RequestBody, ResponseText : Text;
-        Sent: Boolean;
+        RequestBody, ResponseText : Text;
     begin
         SendTime := CurrentDateTime();
         JsonBody.Add('client_id', AlvysSalesSetup."Client ID");
         JsonBody.Add('client_secret', AlvysSalesSetup."Client Secret");
-        JsonBody.Add('audience', 'https://api.alvys.com/public/');
+        JsonBody.Add('audience', TokenAudienceTok);
         JsonBody.Add('grant_type', 'client_credentials');
         JsonBody.WriteTo(RequestBody);
-        // the token request is not logged, as the request body contains the client secret
-        // and the response contains the access token
+        // Only a failure is logged, and without the request body, which carries the client secret; a
+        // successful response carries the access token and is never logged.
         PrepareHeaderValues('', RequestHeaderValues);
-        Sent := RESTAPIMgt.TrySendJsonRequest('POST', 'https://auth.alvys.com/oauth/token', 'application/json', RequestBody, RequestHeaderValues, ResponseObj, ResponseText, ErrorText);
-        if not Sent then
-            Error(ErrorText);
-        AccessToken := JsonMgt.GetJsonValueAsText(ResponseObj, 'access_token');
-        if AccessToken = '' then
-            Error(TokenMissingErr, ResponseText);
+        AccessToken := '';
+        if RESTAPIMgt.TrySendJsonRequest('POST', TokenURLTok, 'application/json', RequestBody, RequestHeaderValues, ResponseObj, ResponseText, ErrorText) then begin
+            AccessToken := JsonMgt.GetJsonValueAsText(ResponseObj, 'access_token');
+            if AccessToken = '' then
+                ErrorText := StrSubstNo(TokenMissingErr, ResponseText);
+        end;
+        if AccessToken = '' then begin
+            LogFailedCall(TokenURLTok, 'POST', '', ResponseText, ErrorText);
+            exit(false);
+        end;
+        MarkCallWorked('POST', TokenURLTok);
         ExpiresIn := JsonMgt.GetJsonValueAsInteger(ResponseObj, 'expires_in');
         ExpiryDuration := ExpiresIn * 1000;
         // Re-read under lock: every Alvys job queue entry refreshes the token, so another session may
@@ -74,7 +105,7 @@ codeunit 80800 "BAASI Alvys Sales Mgt."
         AlvysSalesSetup.SetAccessToken(AccessToken);
         AlvysSalesSetup.Validate("Access Token Expiry Date", SendTime + ExpiryDuration);
         AlvysSalesSetup.Modify(true);
-        exit(AccessToken);
+        exit(true);
     end;
 
 
@@ -146,23 +177,27 @@ codeunit 80800 "BAASI Alvys Sales Mgt."
     /// <summary>
     /// GET trucks and GET drivers return every record, active or not, as one bare array: they take
     /// no paging, and the IsActive filter on trucks/search is ignored. The import asks on every run,
-    /// so only a failed call is logged, leaving the caller to commit the entry before raising.
+    /// so only a failed call is logged, once for as long as it keeps failing.
     /// </summary>
     local procedure GetList(Path: Text; var ResponseArray: JsonArray; var ErrorText: Text): Boolean
     var
         RequestHeaderValues: Dictionary of [Text, Text];
-        URL, ResponseText : Text;
+        URL, AccessToken, ResponseText : Text;
     begin
         GetAndCheckSetup();
         Clear(ResponseArray);
         URL := AlvysSetup."Integration URL" + Path;
-        PrepareHeaderValues(CheckToGetAccessToken(), RequestHeaderValues);
+        if not TryGetAccessToken(AccessToken, ErrorText) then
+            exit(false);
+        PrepareHeaderValues(AccessToken, RequestHeaderValues);
         if RESTAPIMgt.TrySendRequest('GET', URL, '', '', RequestHeaderValues, ResponseText, ErrorText) then begin
-            if ResponseArray.ReadFrom(ResponseText) then
+            if ResponseArray.ReadFrom(ResponseText) then begin
+                MarkCallWorked('GET', URL);
                 exit(true);
+            end;
             ErrorText := StrSubstNo(UnexpectedListResponseErr, Path, ResponseText);
         end;
-        InsertEntry(Enum::"BAASI Alvys Entry Doc. Type"::" ", '', URL, 'GET', '', ResponseText, ErrorText, false, true);
+        LogFailedCall(URL, 'GET', '', ResponseText, ErrorText);
         exit(false);
     end;
 
@@ -320,13 +355,15 @@ codeunit 80800 "BAASI Alvys Sales Mgt."
     end;
 
     /// <summary>
-    /// The search runs on every poll, so only a failed call is logged. A failure returns false with
-    /// the reason in ErrorText, leaving the caller to commit the logged entry before raising.
+    /// The search runs on every poll, so only a failed call is logged, once for as long as it keeps
+    /// failing. A failure returns false with the reason in ErrorText. The search is paged, so it is
+    /// the caller that says when the whole search worked again (DeductionSearchWorked).
     /// </summary>
     procedure SearchDeductions(StartDate: Date; EndDate: Date; IncludePaid: Boolean; PageNo: Integer; PageSize: Integer; var ResponseObj: JsonObject; var ErrorText: Text): Boolean
     var
         DateRangeObj, JsonBody : JsonObject;
         URL, RequestBody, ResponseText : Text;
+        TokenFailed: Boolean;
     begin
         GetAndCheckSetup();
         if StartDate = 0D then
@@ -338,22 +375,31 @@ codeunit 80800 "BAASI Alvys Sales Mgt."
         JsonBody.Add('PageSize', PageSize);
         JsonBody.Add('IncludePaid', IncludePaid);
         JsonBody.Add('DateRange', DateRangeObj);
-        URL := AlvysSetup."Integration URL" + 'deductions/search';
-        if SendAndParse('POST', URL, 'application/json', JsonBody, ResponseObj, RequestBody, ResponseText, ErrorText) then
+        URL := AlvysSetup."Integration URL" + DeductionSearchPathTok;
+        if SendAndParse('POST', URL, 'application/json', JsonBody, ResponseObj, RequestBody, ResponseText, ErrorText, TokenFailed) then
             exit(true);
-        InsertEntry(Enum::"BAASI Alvys Entry Doc. Type"::" ", '', URL, 'POST', RequestBody, ResponseText, ErrorText, false, true);
+        if not TokenFailed then
+            LogFailedCall(URL, 'POST', RequestBody, ResponseText, ErrorText);
         exit(false);
+    end;
+
+    internal procedure DeductionSearchWorked()
+    begin
+        GetAndCheckSetup();
+        MarkCallWorked('POST', AlvysSetup."Integration URL" + DeductionSearchPathTok);
     end;
 
     /// <summary>
     /// One page of an owner operator's finalized settlement statements over a range of statement
     /// dates. Alvys leaves out statements still being generated or reverted, and both ends of the
-    /// range are required. As with the deduction search, only a failed call is logged.
+    /// range are required. As with the deduction search, only a failed call is logged, and the
+    /// caller says when the searches worked again (StatementSearchWorked).
     /// </summary>
     procedure SearchDriverStatements(DriverId: Text; StartDate: Date; EndDate: Date; PageNo: Integer; PageSize: Integer; var ResponseObj: JsonObject; var ErrorText: Text): Boolean
     var
         DateRangeObj, JsonBody : JsonObject;
         URL, RequestBody, ResponseText : Text;
+        TokenFailed: Boolean;
     begin
         GetAndCheckSetup();
         DateRangeObj.Add('Start', SearchTimestamp(StartDate, StartOfDayTok));
@@ -364,10 +410,17 @@ codeunit 80800 "BAASI Alvys Sales Mgt."
         if DriverId <> '' then
             JsonBody.Add('DriverId', DriverId);
         URL := AlvysSetup."Integration URL" + StatementSearchPathTok;
-        if SendAndParse('POST', URL, 'application/json', JsonBody, ResponseObj, RequestBody, ResponseText, ErrorText) then
+        if SendAndParse('POST', URL, 'application/json', JsonBody, ResponseObj, RequestBody, ResponseText, ErrorText, TokenFailed) then
             exit(true);
-        InsertEntry(Enum::"BAASI Alvys Entry Doc. Type"::" ", '', URL, 'POST', RequestBody, ResponseText, ErrorText, false, true);
+        if not TokenFailed then
+            LogFailedCall(URL, 'POST', RequestBody, ResponseText, ErrorText);
         exit(false);
+    end;
+
+    internal procedure StatementSearchWorked()
+    begin
+        GetAndCheckSetup();
+        MarkCallWorked('POST', AlvysSetup."Integration URL" + StatementSearchPathTok);
     end;
 
     /// <summary>
@@ -534,10 +587,11 @@ codeunit 80800 "BAASI Alvys Sales Mgt."
     var
         ResponseObj: JsonObject;
         ErrorText, RequestBody, ResponseText : Text;
-        Sent: Boolean;
+        Sent, TokenFailed : Boolean;
     begin
-        Sent := SendAndParse(Method, URL, ContentType, JsonBody, ResponseObj, RequestBody, ResponseText, ErrorText);
-        InsertEntry(DocType, EntryDocumentNo(DocNo, PostedDocNo), URL, Method, RequestBody, ResponseText, ErrorText, Sent, true);
+        Sent := SendAndParse(Method, URL, ContentType, JsonBody, ResponseObj, RequestBody, ResponseText, ErrorText, TokenFailed);
+        if not TokenFailed then
+            InsertEntry(DocType, EntryDocumentNo(DocNo, PostedDocNo), URL, Method, RequestBody, ResponseText, ErrorText, Sent, true);
         if not Sent and ThrowError then
             Error(ErrorText);
         Result := Sent;
@@ -546,15 +600,20 @@ codeunit 80800 "BAASI Alvys Sales Mgt."
 
     /// <summary>
     /// Authenticates and sends the request through the shared REST codeunit. Never raises; the
-    /// caller logs the outcome and decides whether to surface ErrorText as an error.
+    /// caller logs the outcome and decides whether to surface ErrorText as an error. TokenFailed
+    /// says the request was never sent because no token could be had, which is logged already.
     /// </summary>
-    local procedure SendAndParse(Method: Text; URL: Text; ContentType: Text; var JsonBody: JsonObject; var ResponseObj: JsonObject; var RequestBody: Text; var ResponseText: Text; var ErrorText: Text): Boolean
+    local procedure SendAndParse(Method: Text; URL: Text; ContentType: Text; var JsonBody: JsonObject; var ResponseObj: JsonObject; var RequestBody: Text; var ResponseText: Text; var ErrorText: Text; var TokenFailed: Boolean): Boolean
     var
         RequestHeaderValues: Dictionary of [Text, Text];
+        AccessToken: Text;
     begin
         if JsonBody.Keys().Count() > 0 then
             JsonBody.WriteTo(RequestBody);
-        PrepareHeaderValues(CheckToGetAccessToken(), RequestHeaderValues);
+        TokenFailed := not TryGetAccessToken(AccessToken, ErrorText);
+        if TokenFailed then
+            exit(false);
+        PrepareHeaderValues(AccessToken, RequestHeaderValues);
         exit(RESTAPIMgt.TrySendJsonRequest(Method, URL, ContentType, RequestBody, RequestHeaderValues, ResponseObj, ResponseText, ErrorText));
     end;
 
@@ -725,7 +784,9 @@ codeunit 80800 "BAASI Alvys Sales Mgt."
 
     /// <summary>
     /// A settlement that keeps failing is retried on every poll, so an error already logged for the
-    /// same deduction is not logged again. Returns whether the entry was inserted.
+    /// same deduction is not logged again; the repeat is counted on the entry already logged. A
+    /// deduction is settled only once, so it never fails again after succeeding and the entry needs
+    /// no resolving. Returns whether the entry was inserted.
     /// </summary>
     internal procedure InsertSettlementEntry(var AlvysEntry: Record "BAASI Alvys Sales Entry"): Boolean
     var
@@ -734,11 +795,25 @@ codeunit 80800 "BAASI Alvys Sales Mgt."
         if AlvysEntry."Error Message" <> '' then begin
             LoggedEntry.SetRange("Deduction Id", AlvysEntry."Deduction Id");
             LoggedEntry.SetRange("Error Message", AlvysEntry."Error Message");
-            if not LoggedEntry.IsEmpty() then
+            if LoggedEntry.FindLast() then begin
+                CountRepeatedFailure(LoggedEntry);
                 exit(false);
+            end;
+            AlvysEntry."Failure Count" := 1;
+            AlvysEntry."Last Failed At" := CurrentDateTime();
         end;
         AlvysEntry.Insert(true);
         exit(true);
+    end;
+
+    local procedure CountRepeatedFailure(var LoggedEntry: Record "BAASI Alvys Sales Entry")
+    begin
+        // Entries logged before repeats were counted start from the one failure they recorded.
+        if LoggedEntry."Failure Count" = 0 then
+            LoggedEntry."Failure Count" := 1;
+        LoggedEntry."Failure Count" += 1;
+        LoggedEntry."Last Failed At" := CurrentDateTime();
+        LoggedEntry.Modify(true);
     end;
 
     /// <summary>
@@ -998,10 +1073,60 @@ codeunit 80800 "BAASI Alvys Sales Mgt."
         exit(RequestBody);
     end;
 
-    local procedure InsertEntry(DocType: Enum "BAASI Alvys Entry Doc. Type"; DocNo: Code[20]; URL: Text; Method: Text; RequestBody: Text; ResponseText: Text; ErrorText: Text; Success: Boolean; LogResponse: Boolean)
+    /// <summary>
+    /// Logs a failed call the poll or the import repeats on every run. One entry stands for an
+    /// unbroken run of failures of the same call: a repeat is counted on it, and only a failure after
+    /// the call worked again (MarkCallWorked) starts a new one.
+    /// </summary>
+    internal procedure LogFailedCall(URL: Text; Method: Text; RequestBody: Text; ResponseText: Text; ErrorText: Text)
+    var
+        OpenEntry: Record "BAASI Alvys Sales Entry";
+        FailedCallKey: Text[250];
+    begin
+        FailedCallKey := FailureKey(Method, URL);
+        OpenEntry.SetCurrentKey("Failure Key", "Resolved At");
+        OpenEntry.SetRange("Failure Key", FailedCallKey);
+        OpenEntry.SetRange("Resolved At", 0DT);
+        if OpenEntry.FindLast() then begin
+            CountRepeatedFailure(OpenEntry);
+            exit;
+        end;
+        InsertEntry(Enum::"BAASI Alvys Entry Doc. Type"::" ", '', URL, Method, RequestBody, ResponseText, ErrorText, false, true, FailedCallKey);
+    end;
+
+    /// <summary>
+    /// Closes the open failure entry of a call that has worked again, so its next failure is logged
+    /// afresh. A call that was not failing costs one indexed read and writes nothing.
+    /// </summary>
+    internal procedure MarkCallWorked(Method: Text; URL: Text)
     var
         AlvysEntry: Record "BAASI Alvys Sales Entry";
-        GLEntry: Record "G/L Entry";
+    begin
+        AlvysEntry.SetCurrentKey("Failure Key", "Resolved At");
+        AlvysEntry.SetRange("Failure Key", FailureKey(Method, URL));
+        AlvysEntry.SetRange("Resolved At", 0DT);
+        if not AlvysEntry.IsEmpty() then
+            AlvysEntry.ModifyAll("Resolved At", CurrentDateTime());
+    end;
+
+    /// <summary>
+    /// The method and the address without its query string or fragment, which can carry tokens or
+    /// paging that change from one attempt at the same call to the next.
+    /// </summary>
+    internal procedure FailureKey(Method: Text; URL: Text): Text[250]
+    begin
+        URL := StopAt(StopAt(URL, '?'), '#').TrimEnd('/');
+        exit(CopyStr(UpperCase(Method) + ' ' + LowerCase(URL), 1, 250));
+    end;
+
+    local procedure InsertEntry(DocType: Enum "BAASI Alvys Entry Doc. Type"; DocNo: Code[20]; URL: Text; Method: Text; RequestBody: Text; ResponseText: Text; ErrorText: Text; Success: Boolean; LogResponse: Boolean)
+    begin
+        InsertEntry(DocType, DocNo, URL, Method, RequestBody, ResponseText, ErrorText, Success, LogResponse, '');
+    end;
+
+    local procedure InsertEntry(DocType: Enum "BAASI Alvys Entry Doc. Type"; DocNo: Code[20]; URL: Text; Method: Text; RequestBody: Text; ResponseText: Text; ErrorText: Text; Success: Boolean; LogResponse: Boolean; FailedCallKey: Text[250])
+    var
+        AlvysEntry: Record "BAASI Alvys Sales Entry";
         EntryNo: Integer;
     begin
         AlvysEntry.LockTable(true);
@@ -1023,6 +1148,11 @@ codeunit 80800 "BAASI Alvys Sales Mgt."
         if not Success then begin
             AlvysEntry."Error Message" := CopyStr(ErrorText, 1, MaxStrLen(AlvysEntry."Error Message"));
             AlvysEntry.SetErrorStack(GetLastErrorCallStack());
+        end;
+        if FailedCallKey <> '' then begin
+            AlvysEntry."Failure Key" := FailedCallKey;
+            AlvysEntry."Failure Count" := 1;
+            AlvysEntry."Last Failed At" := CurrentDateTime();
         end;
         AlvysEntry.Insert(true);
     end;
@@ -1137,6 +1267,9 @@ codeunit 80800 "BAASI Alvys Sales Mgt."
         TrucksPathTok: Label 'trucks', Locked = true;
         DriversPathTok: Label 'drivers', Locked = true;
         StatementSearchPathTok: Label 'driver-settlement-statements/search', Locked = true;
+        DeductionSearchPathTok: Label 'deductions/search', Locked = true;
+        TokenURLTok: Label 'https://auth.alvys.com/oauth/token', Locked = true;
+        TokenAudienceTok: Label 'https://api.alvys.com/public/', Locked = true;
         UnexpectedListResponseErr: Label 'Alvys did not return a list of %1:\%2', Comment = '%1 = trucks or drivers, %2 = Response Text';
         MissingAssetIDErr: Label 'The %1 cannot be blank when creating a deduction.', Comment = '%1 = TruckId or DriverId';
         MissingDeductionIDErr: Label 'The deduction Id cannot be blank.';
