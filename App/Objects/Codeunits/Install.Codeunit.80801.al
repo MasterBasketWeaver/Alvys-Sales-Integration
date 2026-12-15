@@ -5,12 +5,44 @@ codeunit 80801 "BAASI Install"
     trigger OnInstallAppPerCompany()
     begin
         RunInstallCode();
+        SetInitialDeductionCutoff();
     end;
 
     procedure RunInstallCode()
     begin
         // DeleteSuccessfulSearchEntries();
         InitDeductionPaymentAmounts();
+    end;
+
+    /// <summary>
+    /// Gives an existing setup the initial "Ignore Deductions Before" date, once per company: a
+    /// cutoff cleared on purpose afterwards stays cleared through later upgrades and reinstalls.
+    /// A setup created later gets it when it is inserted.
+    /// </summary>
+    procedure SetInitialDeductionCutoff()
+    var
+        AlvysSalesSetup: Record "BAASI Alvys Sales Setup";
+        UpgradeTag: Codeunit "Upgrade Tag";
+    begin
+        if UpgradeTag.HasUpgradeTag(DeductionCutoffTag()) then
+            exit;
+        AlvysSalesSetup.SetInitialDeductionCutoffDate();
+        UpgradeTag.SetUpgradeTag(DeductionCutoffTag());
+    end;
+
+    local procedure DeductionCutoffTag(): Code[250]
+    begin
+        exit('BAASI-DEDUCTION-CUTOFF-20261215');
+    end;
+
+    /// <summary>
+    /// A company created after this version gets the cutoff from its setup's insert, so the tag
+    /// is set for it up front.
+    /// </summary>
+    [EventSubscriber(ObjectType::Codeunit, Codeunit::"Upgrade Tag", 'OnGetPerCompanyUpgradeTags', '', false, false)]
+    local procedure RegisterPerCompanyTags(var PerCompanyUpgradeTags: List of [Code[250]])
+    begin
+        PerCompanyUpgradeTags.Add(DeductionCutoffTag());
     end;
 
     /// <summary>

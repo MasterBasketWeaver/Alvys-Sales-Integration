@@ -7,6 +7,7 @@ codeunit 80805 "BAASI Alvys Settlement Poll"
 
     Permissions = tabledata "BAASI Alvys Deduction" = RIMD,
         tabledata "BAASI Alvys Sales Entry" = RIMD,
+        tabledata "BAASI Alvys Sales Setup" = R,
         tabledata "Sales Invoice Header" = R;
 
     trigger OnRun()
@@ -26,6 +27,7 @@ codeunit 80805 "BAASI Alvys Settlement Poll"
     begin
         Clear(StatementsLookedUp);
         AlvysUnavailable := false;
+        RunCutoffDate := DeductionCutoffDate();
         RefreshPaidDeductions();
         // Before the statements are searched, so a deduction that will never be applied is not
         // searched for.
@@ -37,32 +39,51 @@ codeunit 80805 "BAASI Alvys Settlement Poll"
 
     local procedure RefreshPaidDeductions()
     var
-        AlvysDeduction: Record "BAASI Alvys Deduction";
         Items: JsonArray;
+        StartDate: Date;
+    begin
+        StartDate := DeductionSearchStart(RunCutoffDate);
+        if StartDate = 0D then
+            exit;
+
+        // Left open-ended: the parts of a split deduction can be edited onto a later date than the
+        // deduction Business Central raised. A search cut short is not used: a deduction missing
+        // from it would be taken for one split in Alvys.
+        if not CollectDeductions(StartDate, Items) then
+            exit;
+        AlvysSalesMgt.DeductionSearchWorked();
+        RefreshFromSearch(Items, RunCutoffDate);
+    end;
+
+    /// <summary>
+    /// The date the deduction search starts from: the earliest date of the deductions waiting to
+    /// be paid, or 0D when none waits.
+    /// </summary>
+    internal procedure DeductionSearchStart(CutoffDate: Date): Date
+    var
+        AlvysDeduction: Record "BAASI Alvys Deduction";
         EarliestDate: Date;
     begin
         AlvysDeduction.SetRange("Is Paid", false);
         AlvysDeduction.SetFilter("Posted Document No.", '<>%1', '');
         AlvysDeduction.SetFilter(Id, '<>%1', '');
         // A dateless deduction taken as a bound would collapse the range and stop the ones
-        // that do carry a date from being asked about at all.
-        AlvysDeduction.SetFilter(Date, '<>%1', 0D);
+        // that do carry a date from being asked about at all. One dated before the cutoff is
+        // ignored, so the search starts no earlier than the cutoff: a deduction that never settles
+        // in Alvys would otherwise hold the start back for good.
+        if CutoffDate <> 0D then
+            AlvysDeduction.SetFilter(Date, '>=%1', CutoffDate)
+        else
+            AlvysDeduction.SetFilter(Date, '<>%1', 0D);
         if not AlvysDeduction.FindSet() then
-            exit;
+            exit(0D);
 
         EarliestDate := AlvysDeduction.Date;
         repeat
             if AlvysDeduction.Date < EarliestDate then
                 EarliestDate := AlvysDeduction.Date;
         until AlvysDeduction.Next() = 0;
-
-        // Left open-ended: the parts of a split deduction can be edited onto a later date than the
-        // deduction Business Central raised. A search cut short is not used: a deduction missing
-        // from it would be taken for one split in Alvys.
-        if not CollectDeductions(EarliestDate, Items) then
-            exit;
-        AlvysSalesMgt.DeductionSearchWorked();
-        RefreshFromSearch(Items);
+        exit(EarliestDate);
     end;
 
     /// <summary>
@@ -126,6 +147,16 @@ codeunit 80805 "BAASI Alvys Settlement Poll"
     /// each part is logged once and under the record it came from.
     /// </summary>
     internal procedure RefreshFromSearch(var Items: JsonArray)
+    begin
+        RefreshFromSearch(Items, DeductionCutoffDate());
+    end;
+
+    /// <summary>
+    /// As RefreshFromSearch(Items), leaving alone the deductions dated before CutoffDate: the search
+    /// starts at the cutoff and does not return them, and one missing from the search would be
+    /// taken for a split.
+    /// </summary>
+    internal procedure RefreshFromSearch(var Items: JsonArray; CutoffDate: Date)
     var
         AlvysDeduction: Record "BAASI Alvys Deduction";
         ItemObj: JsonObject;
@@ -145,6 +176,7 @@ codeunit 80805 "BAASI Alvys Settlement Poll"
         AlvysDeduction.SetRange("Is Paid", false);
         AlvysDeduction.SetFilter("Posted Document No.", '<>%1', '');
         AlvysDeduction.SetFilter(Id, '<>%1', '');
+        AlvysDeduction.SetCutoffFilter(CutoffDate);
         // Gathered before any is refreshed: logging the parts of a split inserts into the set being
         // read.
         if AlvysDeduction.FindSet() then
@@ -256,6 +288,7 @@ codeunit 80805 "BAASI Alvys Settlement Poll"
         AlvysDeduction.SetRange("Settlement Applied", false);
         AlvysDeduction.SetRange("Split in Alvys", false);
         AlvysDeduction.SetFilter("Posted Document No.", '<>%1', '');
+        AlvysDeduction.SetCutoffFilter(RunCutoffDate);
         LinkStatements(AlvysDeduction);
     end;
 
@@ -434,6 +467,7 @@ codeunit 80805 "BAASI Alvys Settlement Poll"
         // right, so applying it as well would pay the invoice down twice.
         AlvysDeduction.SetRange("Split in Alvys", false);
         AlvysDeduction.SetFilter("Posted Document No.", '<>%1', '');
+        AlvysDeduction.SetCutoffFilter(RunCutoffDate);
         // Gathered before any is applied: applying one posts the batch when the setup asks for it,
         // and that commits underneath a record set still being read.
         if AlvysDeduction.FindSet() then
@@ -480,6 +514,7 @@ codeunit 80805 "BAASI Alvys Settlement Poll"
         AlvysDeduction.SetRange("Settlement Applied", false);
         AlvysDeduction.SetRange("Split in Alvys", false);
         AlvysDeduction.SetFilter("Posted Document No.", '<>%1', '');
+        AlvysDeduction.SetCutoffFilter(RunCutoffDate);
         // Gathered first: settling one takes it out of the Settlement Applied filter being read.
         if AlvysDeduction.FindSet() then
             repeat
@@ -582,6 +617,19 @@ codeunit 80805 "BAASI Alvys Settlement Poll"
                 PostingDate := SalesInvHeader."Posting Date";
     end;
 
+    /// <summary>
+    /// The setup's "Ignore Deductions Before" date. The poll leaves deductions dated before it
+    /// alone; it is blank when there is no cutoff.
+    /// </summary>
+    internal procedure DeductionCutoffDate(): Date
+    var
+        AlvysSalesSetup: Record "BAASI Alvys Sales Setup";
+    begin
+        if AlvysSalesSetup.Get() then
+            exit(AlvysSalesSetup."Deduction Cutoff Date");
+        exit(0D);
+    end;
+
     local procedure SearchKey(DeductionId: Text): Text
     begin
         exit(UpperCase(DeductionId));
@@ -598,5 +646,7 @@ codeunit 80805 "BAASI Alvys Settlement Poll"
         // Upper-cased owner operator Ids whose statements this run searched successfully.
         StatementsLookedUp: Dictionary of [Text, Boolean];
         ScheduledRun, AlvysUnavailable : Boolean;
+        // The setup's "Ignore Deductions Before", read once per run.
+        RunCutoffDate: Date;
         InvoiceAlreadyClosedMsg: Label 'Sales Invoice %1 was already closed when Alvys settled deduction %2, so the settlement counts as done and nothing was written to the payment journal. Check how the invoice was closed: Alvys has taken the deduction from the owner operator as well.', Comment = '%1 = Posted Sales Invoice No., %2 = Deduction Id';
 }

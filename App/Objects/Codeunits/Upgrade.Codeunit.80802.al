@@ -8,6 +8,7 @@ codeunit 80802 "BAASI Upgrade"
     begin
         Install.RunInstallCode();
         RewriteURLFailureKeys();
+        Install.SetInitialDeductionCutoff();
     end;
 
     local procedure RewriteURLFailureKeys()

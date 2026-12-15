@@ -118,6 +118,7 @@ codeunit 89952 "BAASIT Test Run Mgt."
         // Runs the poll and the import as the job queue does, over the company's own deductions,
         // with credentials Alvys refuses: not something to do in Production.
         CodeunitIds.Add(Codeunit::"BAASIT Alvys Poll Fail Tests");
+        CodeunitIds.Add(Codeunit::"BAASIT Alvys Cutoff Tests");
 #endif
         // The chained end-to-end codeunits are deliberately not here. Their phases have a manual
         // settlement in the Alvys web UI between them, so they cannot run unattended as part of the

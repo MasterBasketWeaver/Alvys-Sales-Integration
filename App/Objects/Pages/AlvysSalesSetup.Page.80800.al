@@ -38,6 +38,7 @@ page 80800 "BAASI Alvys Sales Setup"
                         ShowMandatory = true;
                     }
                     field("Auto-Post Deductions"; Rec."Auto-Post Deductions") { }
+                    field("Deduction Cutoff Date"; Rec."Deduction Cutoff Date") { }
                 }
                 group(Integration)
                 {
