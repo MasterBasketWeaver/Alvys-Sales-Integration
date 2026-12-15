@@ -51,6 +51,11 @@ codeunit 80800 "BAASI Alvys Sales Mgt."
         exit(TokenURLTok);
     end;
 
+    internal procedure TokenEndpoint(): Text
+    begin
+        exit(TokenEndpointTok);
+    end;
+
     procedure GetBearerToken(): Text
     begin
         GetAndCheckSetup();
@@ -91,10 +96,10 @@ codeunit 80800 "BAASI Alvys Sales Mgt."
                 ErrorText := StrSubstNo(TokenMissingErr, ResponseText);
         end;
         if AccessToken = '' then begin
-            LogFailedCall(TokenURLTok, 'POST', '', ResponseText, ErrorText);
+            LogFailedCall('POST', TokenEndpointTok, TokenURLTok, '', ResponseText, ErrorText);
             exit(false);
         end;
-        MarkCallWorked('POST', TokenURLTok);
+        MarkCallWorked('POST', TokenEndpointTok);
         ExpiresIn := JsonMgt.GetJsonValueAsInteger(ResponseObj, 'expires_in');
         ExpiryDuration := ExpiresIn * 1000;
         // Re-read under lock: every Alvys job queue entry refreshes the token, so another session may
@@ -192,12 +197,12 @@ codeunit 80800 "BAASI Alvys Sales Mgt."
         PrepareHeaderValues(AccessToken, RequestHeaderValues);
         if RESTAPIMgt.TrySendRequest('GET', URL, '', '', RequestHeaderValues, ResponseText, ErrorText) then begin
             if ResponseArray.ReadFrom(ResponseText) then begin
-                MarkCallWorked('GET', URL);
+                MarkCallWorked('GET', Path);
                 exit(true);
             end;
             ErrorText := StrSubstNo(UnexpectedListResponseErr, Path, ResponseText);
         end;
-        LogFailedCall(URL, 'GET', '', ResponseText, ErrorText);
+        LogFailedCall('GET', Path, URL, '', ResponseText, ErrorText);
         exit(false);
     end;
 
@@ -379,14 +384,13 @@ codeunit 80800 "BAASI Alvys Sales Mgt."
         if SendAndParse('POST', URL, 'application/json', JsonBody, ResponseObj, RequestBody, ResponseText, ErrorText, TokenFailed) then
             exit(true);
         if not TokenFailed then
-            LogFailedCall(URL, 'POST', RequestBody, ResponseText, ErrorText);
+            LogFailedCall('POST', DeductionSearchPathTok, URL, RequestBody, ResponseText, ErrorText);
         exit(false);
     end;
 
     internal procedure DeductionSearchWorked()
     begin
-        GetAndCheckSetup();
-        MarkCallWorked('POST', AlvysSetup."Integration URL" + DeductionSearchPathTok);
+        MarkCallWorked('POST', DeductionSearchPathTok);
     end;
 
     /// <summary>
@@ -413,14 +417,13 @@ codeunit 80800 "BAASI Alvys Sales Mgt."
         if SendAndParse('POST', URL, 'application/json', JsonBody, ResponseObj, RequestBody, ResponseText, ErrorText, TokenFailed) then
             exit(true);
         if not TokenFailed then
-            LogFailedCall(URL, 'POST', RequestBody, ResponseText, ErrorText);
+            LogFailedCall('POST', StatementSearchPathTok, URL, RequestBody, ResponseText, ErrorText);
         exit(false);
     end;
 
     internal procedure StatementSearchWorked()
     begin
-        GetAndCheckSetup();
-        MarkCallWorked('POST', AlvysSetup."Integration URL" + StatementSearchPathTok);
+        MarkCallWorked('POST', StatementSearchPathTok);
     end;
 
     /// <summary>
@@ -1181,14 +1184,15 @@ codeunit 80800 "BAASI Alvys Sales Mgt."
     /// <summary>
     /// Logs a failed call the poll or the import repeats on every run. One entry stands for an
     /// unbroken run of failures of the same call: a repeat is counted on it, and only a failure after
-    /// the call worked again (MarkCallWorked) starts a new one.
+    /// the call worked again (MarkCallWorked) starts a new one. The call is told apart by its
+    /// endpoint; the full URL is only shown on the entry.
     /// </summary>
-    internal procedure LogFailedCall(URL: Text; Method: Text; RequestBody: Text; ResponseText: Text; ErrorText: Text)
+    internal procedure LogFailedCall(Method: Text; Endpoint: Text; URL: Text; RequestBody: Text; ResponseText: Text; ErrorText: Text)
     var
         OpenEntry: Record "BAASI Alvys Sales Entry";
         FailedCallKey: Text[250];
     begin
-        FailedCallKey := FailureKey(Method, URL);
+        FailedCallKey := FailureKey(Method, Endpoint);
         OpenEntry.SetCurrentKey("Failure Key", "Resolved At");
         OpenEntry.SetRange("Failure Key", FailedCallKey);
         OpenEntry.SetRange("Resolved At", 0DT);
@@ -1203,25 +1207,77 @@ codeunit 80800 "BAASI Alvys Sales Mgt."
     /// Closes the open failure entry of a call that has worked again, so its next failure is logged
     /// afresh. A call that was not failing costs one indexed read and writes nothing.
     /// </summary>
-    internal procedure MarkCallWorked(Method: Text; URL: Text)
+    internal procedure MarkCallWorked(Method: Text; Endpoint: Text)
     var
         AlvysEntry: Record "BAASI Alvys Sales Entry";
     begin
         AlvysEntry.SetCurrentKey("Failure Key", "Resolved At");
-        AlvysEntry.SetRange("Failure Key", FailureKey(Method, URL));
+        AlvysEntry.SetRange("Failure Key", FailureKey(Method, Endpoint));
         AlvysEntry.SetRange("Resolved At", 0DT);
         if not AlvysEntry.IsEmpty() then
             AlvysEntry.ModifyAll("Resolved At", CurrentDateTime());
     end;
 
     /// <summary>
-    /// The method and the address without its query string or fragment, which can carry tokens or
-    /// paging that change from one attempt at the same call to the next.
+    /// The method and the endpoint relative to the Integration URL (e.g. "POST deductions/search"),
+    /// so a failure caused by a wrong Integration URL is resolved by the first call that works once
+    /// the setup is put right. A query string or fragment is dropped: it can carry tokens or paging
+    /// that change from one attempt at the same call to the next.
     /// </summary>
-    internal procedure FailureKey(Method: Text; URL: Text): Text[250]
+    internal procedure FailureKey(Method: Text; Endpoint: Text): Text[250]
     begin
-        URL := StopAt(StopAt(URL, '?'), '#').TrimEnd('/');
-        exit(CopyStr(UpperCase(Method) + ' ' + LowerCase(URL), 1, 250));
+        Endpoint := StopAt(StopAt(Endpoint, '?'), '#').Trim().TrimStart('/').TrimEnd('/');
+        exit(CopyStr(UpperCase(Method) + ' ' + LowerCase(Endpoint), 1, 250));
+    end;
+
+    /// <summary>
+    /// Entries logged by 27.0.1.6 keyed the call by its full URL ("POST https://.../deductions/search"),
+    /// which never matches again once a wrong Integration URL is fixed. Rewrites those keys to the
+    /// endpoint form; a key naming no endpoint the app logs is left as it was. Run once on upgrade.
+    /// </summary>
+    internal procedure RewriteURLFailureKeys()
+    var
+        AlvysEntry: Record "BAASI Alvys Sales Entry";
+        AlvysEntry2: Record "BAASI Alvys Sales Entry";
+        NewKey: Text[250];
+    begin
+        AlvysEntry.SetFilter("Failure Key", '*://*');
+        if AlvysEntry.FindSet() then
+            repeat
+                NewKey := EndpointFailureKey(AlvysEntry."Failure Key");
+                if NewKey <> '' then begin
+                    AlvysEntry2.Get(AlvysEntry."Entry No.");
+                    AlvysEntry2."Failure Key" := NewKey;
+                    AlvysEntry2.Modify();
+                end;
+            until AlvysEntry.Next() = 0;
+    end;
+
+    local procedure EndpointFailureKey(URLFailureKey: Text): Text[250]
+    var
+        Endpoint, Method, URL : Text;
+    begin
+        if not URLFailureKey.Contains(' ') then
+            exit('');
+        Method := CopyStr(URLFailureKey, 1, URLFailureKey.IndexOf(' ') - 1);
+        URL := LowerCase(CopyStr(URLFailureKey, URLFailureKey.IndexOf(' ') + 1));
+        if URL = LowerCase(TokenURLTok) then
+            exit(FailureKey(Method, TokenEndpointTok));
+        foreach Endpoint in LoggedEndpoints() do
+            if URL.EndsWith('/' + LowerCase(Endpoint)) then
+                exit(FailureKey(Method, Endpoint));
+        exit('');
+    end;
+
+    /// <summary>
+    /// The Integration URL endpoints whose failures are logged through LogFailedCall.
+    /// </summary>
+    local procedure LoggedEndpoints() Endpoints: List of [Text]
+    begin
+        Endpoints.Add(DeductionSearchPathTok);
+        Endpoints.Add(StatementSearchPathTok);
+        Endpoints.Add(TrucksPathTok);
+        Endpoints.Add(DriversPathTok);
     end;
 
     local procedure InsertEntry(DocType: Enum "BAASI Alvys Entry Doc. Type"; DocNo: Code[20]; URL: Text; Method: Text; RequestBody: Text; ResponseText: Text; ErrorText: Text; Success: Boolean; LogResponse: Boolean)
@@ -1374,6 +1430,9 @@ codeunit 80800 "BAASI Alvys Sales Mgt."
         StatementSearchPathTok: Label 'driver-settlement-statements/search', Locked = true;
         DeductionSearchPathTok: Label 'deductions/search', Locked = true;
         TokenURLTok: Label 'https://auth.alvys.com/oauth/token', Locked = true;
+        // The token request goes to its own host, not the Integration URL; no Integration URL
+        // endpoint has this name, so its failures never share an entry with another call.
+        TokenEndpointTok: Label 'oauth/token', Locked = true;
         TokenAudienceTok: Label 'https://api.alvys.com/public/', Locked = true;
         UnexpectedListResponseErr: Label 'Alvys did not return a list of %1:\%2', Comment = '%1 = trucks or drivers, %2 = Response Text';
         MissingAssetIDErr: Label 'The %1 cannot be blank when creating a deduction.', Comment = '%1 = TruckId or DriverId';
