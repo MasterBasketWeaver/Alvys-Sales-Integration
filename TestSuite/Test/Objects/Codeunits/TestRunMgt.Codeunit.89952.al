@@ -111,6 +111,7 @@ codeunit 89952 "BAASIT Test Run Mgt."
         CodeunitIds.Add(Codeunit::"BAASIT Alvys Sales Tests");
         CodeunitIds.Add(Codeunit::"BAASIT Fleetrock E2E Tests");
         CodeunitIds.Add(Codeunit::"BAASIT Fleetrock TZ Tests");
+        CodeunitIds.Add(Codeunit::"BAASIT Fleetrock Paid Sync");
         CodeunitIds.Add(Codeunit::"BAASIT Alvys Dim Import Tests");
         CodeunitIds.Add(Codeunit::"BAASIT Fleetrock Driver Tests");
         CodeunitIds.Add(Codeunit::"BAASIT Fleetrock Match Tests");

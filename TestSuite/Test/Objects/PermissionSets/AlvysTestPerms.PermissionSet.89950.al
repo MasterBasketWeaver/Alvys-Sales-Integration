@@ -25,6 +25,7 @@ permissionset 89950 "BAASIT Test Perms."
         codeunit "BAASIT Alvys Sales Tests" = X,
         codeunit "BAASIT Fleetrock E2E Tests" = X,
         codeunit "BAASIT Fleetrock TZ Tests" = X,
+        codeunit "BAASIT Fleetrock Paid Sync" = X,
         codeunit "BAASIT Alvys Dim Import Tests" = X,
         codeunit "BAASIT Fleetrock Match Tests" = X,
         codeunit "BAASIT Alvys Poll Fail Tests" = X,
