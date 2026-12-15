@@ -116,7 +116,10 @@ def set_entity(page, value="Owner Op."):
     """Switch the Driver/Owner Op./Truck selector. It is a button[role=combobox] whose popup
     options are not clickable text nodes, so the choice is made with the keyboard: open it, step
     down to the wanted option, and commit."""
-    ctl = page.locator('button[role="combobox"]').first
+    # Matched by its options: since December 2026 the side menu's organization switcher is also a
+    # button[role=combobox], and it comes first on the page.
+    entity_names = "|".join(re.escape(name) for name in ENTITY_ORDER)
+    ctl = page.locator('button[role="combobox"]').filter(has_text=re.compile(rf"^\s*({entity_names})")).first
     if not ctl.count():
         return False
     try:
@@ -148,8 +151,16 @@ def show_all_drivers(page, on=True):
     try:
         checked = (sw.get_attribute("aria-checked") or "").lower() == "true"
         if checked != on:
-            sw.click(timeout=15000)
+            try:
+                sw.click(timeout=15000)
+            except Exception:
+                # Alvys announcement banners (e.g. the December 2026 "EFS issue" one) can sit over the
+                # switch and take the click; a DOM click reaches the switch whatever covers it.
+                sw.evaluate("e => e.click()")
             page.wait_for_timeout(6000)
+            if ((sw.get_attribute("aria-checked") or "").lower() == "true") != on:
+                log("[-] show_all_drivers: the switch did not change")
+                return False
         return True
     except Exception as e:
         log("[-] show_all_drivers:", str(e).splitlines()[0][:90])
