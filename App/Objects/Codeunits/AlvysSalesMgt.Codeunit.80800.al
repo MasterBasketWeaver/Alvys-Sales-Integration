@@ -915,8 +915,11 @@ codeunit 80800 "BAASI Alvys Sales Mgt."
     local procedure ApplyDeductionPayment(var AlvysDeduction: Record "BAASI Alvys Deduction"; var AlvysSalesSetup: Record "BAASI Alvys Sales Setup"; DocumentNo: Code[20]; Amount: Decimal; SettlementDate: Date): Text
     var
         GenJnlLine: Record "Gen. Journal Line";
+        ErrorText: Text;
     begin
-        InsertPaymentJournalLine(GenJnlLine, AlvysSalesSetup, DocumentNo, Amount, SettlementDate, AlvysDeduction."Id");
+        ErrorText := InsertPaymentJournalLine(GenJnlLine, AlvysSalesSetup, DocumentNo, Amount, SettlementDate, AlvysDeduction."Id");
+        if ErrorText <> '' then
+            exit(ErrorText);
         AlvysDeduction.Validate("Settlement Applied", true);
         AlvysDeduction.Validate("Settlement Applied At", CurrentDateTime());
         AlvysDeduction.Validate("Remaining Amount", 0);
@@ -958,18 +961,21 @@ codeunit 80800 "BAASI Alvys Sales Mgt."
     /// cash receipts template refuses a positive one outright.
     ///
     /// The line is set up the way the payment journal page sets one up by hand, so it takes the
-    /// batch's defaults and its document number from the batch's number series.
+    /// batch's defaults, but its document number comes from SettlementDocumentNo rather than from
+    /// the last line in the batch. Returns why no line could be written, or a blank text.
     ///
     /// It also takes the invoice's dimensions rather than the customer's. The settlement belongs to
     /// the entity and the tractor the invoice was raised under, and the balancing account carries a
     /// mandatory entity dimension the customer's own defaults do not supply, so a line dimensioned
     /// from the customer will not post at all.
     /// </summary>
-    local procedure InsertPaymentJournalLine(var GenJnlLine: Record "Gen. Journal Line"; var AlvysSalesSetup: Record "BAASI Alvys Sales Setup"; SalesInvHdrNo: Code[20]; SettlementAmount: Decimal; SettlementDate: Date; AlvysDeductionId: Text[50])
+    local procedure InsertPaymentJournalLine(var GenJnlLine: Record "Gen. Journal Line"; var AlvysSalesSetup: Record "BAASI Alvys Sales Setup"; SalesInvHdrNo: Code[20]; SettlementAmount: Decimal; SettlementDate: Date; AlvysDeductionId: Text[50]): Text
     var
         SalesInvHeader: Record "Sales Invoice Header";
         LastGenJnlLine: Record "Gen. Journal Line";
         LineNo, OldLineNo : Integer;
+        DocumentNo: Code[20];
+        ErrorText: Text;
     begin
         SalesInvHeader.Get(SalesInvHdrNo);
 
@@ -983,11 +989,18 @@ codeunit 80800 "BAASI Alvys Sales Mgt."
             else
                 LineNo := 10000;
 
+            // Numbered before anything is written, so a settlement that cannot be numbered leaves
+            // no line behind and is retried on the next run.
+            ErrorText := SettlementDocumentNo(AlvysSalesSetup, SettlementDate, LastGenJnlLine, DocumentNo);
+            if ErrorText <> '' then
+                exit(ErrorText);
+
             GenJnlLine.Init();
             GenJnlLine.Validate("Journal Template Name", AlvysSalesSetup."Payment Journal Template");
             GenJnlLine.Validate("Journal Batch Name", AlvysSalesSetup."Payment Journal Batch");
             GenJnlLine."Line No." := LineNo;
             GenJnlLine.SetUpNewLine(LastGenJnlLine, 0, true);
+            GenJnlLine."Document No." := DocumentNo;
 
             OldLineNo := LineNo;
             // Required due to the SetUpNewLine() reset the LineNo. to something that might not be valid
@@ -1049,6 +1062,98 @@ codeunit 80800 "BAASI Alvys Sales Mgt."
         if GenJnlLine.FindLast() then
             exit(GenJnlLine."Line No." + 10000);
         exit(ReservedLineNo);
+    end;
+
+    /// <summary>
+    /// The document number for a new settlement line: the batch's next number, the one Gen.
+    /// Jnl.-Post Batch takes from the series when the line posts. Numbers already on a journal line
+    /// or a posted entry are taken from the series and passed over, so a line that failed to post
+    /// keeps its number, the series moves past it, and the next settlement does not post a second
+    /// document under it. A passed-over number then posts as a manual number, which the series has
+    /// to allow (GJNL-RCPT does).
+    /// </summary>
+    local procedure SettlementDocumentNo(var AlvysSalesSetup: Record "BAASI Alvys Sales Setup"; PostingDate: Date; var LastGenJnlLine: Record "Gen. Journal Line"; var DocumentNo: Code[20]): Text
+    var
+        GenJournalBatch: Record "Gen. Journal Batch";
+        NoSeries: Codeunit "No. Series";
+        FirstInUse: Code[20];
+        Skipped: Integer;
+        TooManyNosInUseErr: Label 'The next %1 numbers of No. Series %2, from %3, are already used by journal lines or posted entries. Move the Last No. Used of the series past them; the settlement is tried again on the next run.', Comment = '%1 = count, %2 = No. Series code, %3 = first number in use';
+    begin
+        GenJournalBatch.Get(AlvysSalesSetup."Payment Journal Template", AlvysSalesSetup."Payment Journal Batch");
+        if GenJournalBatch."No. Series" = '' then
+            exit(UnseriesedSettlementDocumentNo(GenJournalBatch, LastGenJnlLine, DocumentNo));
+
+        DocumentNo := NoSeries.PeekNextNo(GenJournalBatch."No. Series", PostingDate);
+        FirstInUse := DocumentNo;
+        while DocumentNoInUse(DocumentNo) do begin
+            if Skipped >= MaxDocumentNosSkipped() then
+                exit(StrSubstNo(TooManyNosInUseErr, Skipped, GenJournalBatch."No. Series", FirstInUse));
+            NoSeries.GetNextNo(GenJournalBatch."No. Series", PostingDate);
+            Skipped += 1;
+            DocumentNo := NoSeries.PeekNextNo(GenJournalBatch."No. Series", PostingDate);
+        end;
+        exit('');
+    end;
+
+    /// <summary>
+    /// A batch without a No. Series is numbered the way the journal page numbers a new line, on
+    /// from the last line, passing over numbers in use. With no line to start from there is
+    /// nothing to number from, and a blank number would only fail at posting.
+    /// </summary>
+    local procedure UnseriesedSettlementDocumentNo(var GenJournalBatch: Record "Gen. Journal Batch"; var LastGenJnlLine: Record "Gen. Journal Line"; var DocumentNo: Code[20]): Text
+    var
+        FirstInUse: Code[20];
+        Skipped: Integer;
+        NoSeriesNeededErr: Label 'Payment journal batch %1 %2 has no No. Series and no line with a number to continue from. Set a No. Series on the batch.', Comment = '%1 = journal template, %2 = journal batch';
+        TooManyNosInUseErr: Label 'The next %1 document numbers after the last line of payment journal batch %2 %3, from %4, are already used by journal lines or posted entries. Set a No. Series on the batch.', Comment = '%1 = count, %2 = journal template, %3 = journal batch, %4 = first number in use';
+    begin
+        DocumentNo := '';
+        if LastGenJnlLine."Line No." <> 0 then
+            DocumentNo := IncStr(LastGenJnlLine."Document No.");
+        if DocumentNo = '' then
+            exit(StrSubstNo(NoSeriesNeededErr, GenJournalBatch."Journal Template Name", GenJournalBatch.Name));
+
+        FirstInUse := DocumentNo;
+        while DocumentNoInUse(DocumentNo) do begin
+            if Skipped >= MaxDocumentNosSkipped() then
+                exit(StrSubstNo(TooManyNosInUseErr, Skipped, GenJournalBatch."Journal Template Name", GenJournalBatch.Name, FirstInUse));
+            DocumentNo := IncStr(DocumentNo);
+            Skipped += 1;
+            if DocumentNo = '' then
+                exit(StrSubstNo(NoSeriesNeededErr, GenJournalBatch."Journal Template Name", GenJournalBatch.Name));
+        end;
+        exit('');
+    end;
+
+    /// <summary>
+    /// Both checks run on a Document No. key, so each costs a lookup, not a scan. G/L entries cover
+    /// every posted document; customer ledger entries are checked too because the settlement is a
+    /// customer document.
+    /// </summary>
+    local procedure DocumentNoInUse(DocumentNo: Code[20]): Boolean
+    var
+        GenJournalLine: Record "Gen. Journal Line";
+        GLEntry: Record "G/L Entry";
+        CustLedgerEntry: Record "Cust. Ledger Entry";
+    begin
+        GenJournalLine.SetRange("Document No.", DocumentNo);
+        if not GenJournalLine.IsEmpty() then
+            exit(true);
+        GLEntry.SetRange("Document No.", DocumentNo);
+        if not GLEntry.IsEmpty() then
+            exit(true);
+        CustLedgerEntry.SetRange("Document No.", DocumentNo);
+        exit(not CustLedgerEntry.IsEmpty());
+    end;
+
+    /// <summary>
+    /// Bounds the work one settlement does looking for a free number; a longer run of used numbers
+    /// needs someone to move the series on.
+    /// </summary>
+    local procedure MaxDocumentNosSkipped(): Integer
+    begin
+        exit(100);
     end;
 
     /// <summary>
