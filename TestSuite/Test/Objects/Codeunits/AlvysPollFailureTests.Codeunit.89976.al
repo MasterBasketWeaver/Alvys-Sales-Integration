@@ -25,14 +25,14 @@ codeunit 89976 "BAASIT Alvys Poll Fail Tests"
         AlvysEntry: Record "BAASI Alvys Sales Entry";
         FailedCallKey: Text[250];
     begin
-        // [SCENARIO] Repeated failures of one call make one entry, whatever its query string or
-        // error text: an Alvys 500 carries a new trace id every time.
+        // [SCENARIO] Repeated failures of one call make one entry, whatever its address, query
+        // string or error text: an Alvys 500 carries a new trace id every time.
         Initialize();
-        FailedCallKey := AlvysSalesMgt.FailureKey('POST', ExampleURLTok);
+        FailedCallKey := AlvysSalesMgt.FailureKey('POST', ExampleEndpointTok);
 
-        // [WHEN] The same call fails twice, with different query strings and error texts
-        AlvysSalesMgt.LogFailedCall(ExampleURLTok + '?page=0', 'POST', '', '', StrSubstNo(TraceErrorTok, 1));
-        AlvysSalesMgt.LogFailedCall(ExampleURLTok + '?page=1', 'POST', '', '', StrSubstNo(TraceErrorTok, 2));
+        // [WHEN] The same call fails twice, with different addresses, query strings and error texts
+        AlvysSalesMgt.LogFailedCall('POST', ExampleEndpointTok + '?page=0', ExampleURLTok + ExampleEndpointTok + '?page=0', '', '', StrSubstNo(TraceErrorTok, 1));
+        AlvysSalesMgt.LogFailedCall('POST', ExampleEndpointTok + '?page=1', ExampleOtherURLTok + ExampleEndpointTok + '?page=1', '', '', StrSubstNo(TraceErrorTok, 2));
 
         // [THEN] One entry counts both, still open, with the first error
         OwnEntries(AlvysEntry);
@@ -57,14 +57,14 @@ codeunit 89976 "BAASIT Alvys Poll Fail Tests"
         Initialize();
 
         // [WHEN] The call fails twice, works, and fails again
-        AlvysSalesMgt.LogFailedCall(ExampleURLTok, 'POST', '', '', StrSubstNo(TraceErrorTok, 1));
-        AlvysSalesMgt.LogFailedCall(ExampleURLTok, 'POST', '', '', StrSubstNo(TraceErrorTok, 2));
-        AlvysSalesMgt.MarkCallWorked('POST', ExampleURLTok);
-        AlvysSalesMgt.LogFailedCall(ExampleURLTok, 'POST', '', '', StrSubstNo(TraceErrorTok, 3));
+        AlvysSalesMgt.LogFailedCall('POST', ExampleEndpointTok, ExampleURLTok + ExampleEndpointTok, '', '', StrSubstNo(TraceErrorTok, 1));
+        AlvysSalesMgt.LogFailedCall('POST', ExampleEndpointTok, ExampleURLTok + ExampleEndpointTok, '', '', StrSubstNo(TraceErrorTok, 2));
+        AlvysSalesMgt.MarkCallWorked('POST', ExampleEndpointTok);
+        AlvysSalesMgt.LogFailedCall('POST', ExampleEndpointTok, ExampleURLTok + ExampleEndpointTok, '', '', StrSubstNo(TraceErrorTok, 3));
 
         // [THEN] The first entry counts two failures and is resolved; the second is open with one
         OwnEntries(AlvysEntry);
-        AlvysEntry.SetRange("Failure Key", AlvysSalesMgt.FailureKey('POST', ExampleURLTok));
+        AlvysEntry.SetRange("Failure Key", AlvysSalesMgt.FailureKey('POST', ExampleEndpointTok));
         Assert.AreEqual(2, AlvysEntry.Count(), 'A failure after the call worked again should make a new entry.');
         AlvysEntry.FindFirst();
         Assert.AreEqual(2, AlvysEntry."Failure Count", 'The first entry should count the two failures before the call worked.');
@@ -82,29 +82,148 @@ codeunit 89976 "BAASIT Alvys Poll Fail Tests"
     var
         AlvysEntry: Record "BAASI Alvys Sales Entry";
     begin
-        // [SCENARIO] A call is told apart by method and address: one working says nothing about
+        // [SCENARIO] A call is told apart by method and endpoint: one working says nothing about
         // another that is failing.
         Initialize();
 
-        // [GIVEN] The same address failing for two methods, and another address failing
-        AlvysSalesMgt.LogFailedCall(ExampleURLTok, 'POST', '', '', StrSubstNo(TraceErrorTok, 1));
-        AlvysSalesMgt.LogFailedCall(ExampleURLTok, 'GET', '', '', StrSubstNo(TraceErrorTok, 2));
-        AlvysSalesMgt.LogFailedCall(ExampleOtherURLTok, 'POST', '', '', StrSubstNo(TraceErrorTok, 3));
+        // [GIVEN] The same endpoint failing for two methods, and another endpoint failing, all
+        // under one Integration URL
+        AlvysSalesMgt.LogFailedCall('POST', ExampleEndpointTok, ExampleURLTok + ExampleEndpointTok, '', '', StrSubstNo(TraceErrorTok, 1));
+        AlvysSalesMgt.LogFailedCall('GET', ExampleEndpointTok, ExampleURLTok + ExampleEndpointTok, '', '', StrSubstNo(TraceErrorTok, 2));
+        AlvysSalesMgt.LogFailedCall('POST', ExampleOtherEndpointTok, ExampleURLTok + ExampleOtherEndpointTok, '', '', StrSubstNo(TraceErrorTok, 3));
 
-        // [WHEN] The POST to the first address works
-        AlvysSalesMgt.MarkCallWorked('POST', ExampleURLTok);
+        // [THEN] Each call has its own entry
+        OwnEntries(AlvysEntry);
+        AlvysEntry.SetFilter("Failure Key", '%1|%2|%3', AlvysSalesMgt.FailureKey('POST', ExampleEndpointTok), AlvysSalesMgt.FailureKey('GET', ExampleEndpointTok), AlvysSalesMgt.FailureKey('POST', ExampleOtherEndpointTok));
+        Assert.AreEqual(3, AlvysEntry.Count(), 'Each method and endpoint should have its own entry.');
+
+        // [WHEN] The POST to the first endpoint works
+        AlvysSalesMgt.MarkCallWorked('POST', ExampleEndpointTok);
 
         // [THEN] Only its entry is resolved
-        OwnEntries(AlvysEntry);
-        AlvysEntry.SetRange("Failure Key", AlvysSalesMgt.FailureKey('POST', ExampleURLTok));
+        AlvysEntry.SetRange("Failure Key", AlvysSalesMgt.FailureKey('POST', ExampleEndpointTok));
         AlvysEntry.FindFirst();
         Assert.AreNotEqual(0DT, AlvysEntry."Resolved At", 'The call that worked should have its entry resolved.');
-        AlvysEntry.SetRange("Failure Key", AlvysSalesMgt.FailureKey('GET', ExampleURLTok));
+        AlvysEntry.SetRange("Failure Key", AlvysSalesMgt.FailureKey('GET', ExampleEndpointTok));
         AlvysEntry.FindFirst();
-        Assert.AreEqual(0DT, AlvysEntry."Resolved At", 'A GET to the same address is another call and should stay open.');
-        AlvysEntry.SetRange("Failure Key", AlvysSalesMgt.FailureKey('POST', ExampleOtherURLTok));
+        Assert.AreEqual(0DT, AlvysEntry."Resolved At", 'A GET to the same endpoint is another call and should stay open.');
+        AlvysEntry.SetRange("Failure Key", AlvysSalesMgt.FailureKey('POST', ExampleOtherEndpointTok));
         AlvysEntry.FindFirst();
-        Assert.AreEqual(0DT, AlvysEntry."Resolved At", 'Another address should stay open.');
+        Assert.AreEqual(0DT, AlvysEntry."Resolved At", 'Another endpoint should stay open.');
+    end;
+
+#if not PRODUCTION
+    [Test]
+#endif
+    procedure FailureUnderAWrongURLIsResolvedOnceTheCallWorks()
+    var
+        AlvysEntry: Record "BAASI Alvys Sales Entry";
+    begin
+        // [SCENARIO] A wrong Integration URL makes the deduction search fail. Once the setup is put
+        // right the search works, at another address, and that closes the entry.
+        Initialize();
+
+        // [GIVEN] The deduction search failed at a wrong address, and the statement search too
+        AlvysSalesMgt.LogFailedCall('POST', DeductionSearchPathTok, IntegrationURL() + BrokenPathTok + DeductionSearchPathTok, '', '', StrSubstNo(TraceErrorTok, 1));
+        AlvysSalesMgt.LogFailedCall('POST', StatementSearchPathTok, IntegrationURL() + BrokenPathTok + StatementSearchPathTok, '', '', StrSubstNo(TraceErrorTok, 2));
+
+        // [WHEN] The poll's deduction search works at the setup's address
+        AlvysSalesMgt.DeductionSearchWorked();
+
+        // [THEN] The deduction search's entry is resolved; the statement search is another endpoint
+        // and stays open
+        OwnEntries(AlvysEntry);
+        AlvysEntry.SetRange("Failure Key", AlvysSalesMgt.FailureKey('POST', DeductionSearchPathTok));
+        Assert.AreEqual(1, AlvysEntry.Count(), 'The failed deduction search should be logged once.');
+        AlvysEntry.FindFirst();
+        Assert.AreNotEqual(0DT, AlvysEntry."Resolved At", 'The search working at the fixed address should resolve the entry logged at the wrong one.');
+        Assert.IsTrue(AlvysEntry.URL.Contains(BrokenPathTok), StrSubstNo('The entry should still show the address that failed: %1', AlvysEntry.URL));
+        AlvysEntry.SetRange("Failure Key", AlvysSalesMgt.FailureKey('POST', StatementSearchPathTok));
+        AlvysEntry.FindFirst();
+        Assert.AreEqual(0DT, AlvysEntry."Resolved At", 'Another endpoint should stay open.');
+    end;
+
+#if not PRODUCTION
+    [Test]
+#endif
+    procedure URLKeyedFailuresAreRekeyedByEndpoint()
+    var
+        AlvysEntry: Record "BAASI Alvys Sales Entry";
+        TrucksEntryNo, TokenEntryNo, OtherEntryNo : Integer;
+    begin
+        // [SCENARIO] 27.0.1.6 keyed a failed call by its full URL. The upgrade rewrites those keys
+        // to the endpoint, so an entry logged at a wrong Integration URL is resolved by the next
+        // call that works; a key naming no endpoint the app logs is left alone.
+        Initialize();
+
+        // [GIVEN] Open entries keyed the 27.0.1.6 way: trucks at a wrong address, the token
+        // request, and an address the app never calls
+        TrucksEntryNo := URLKeyedEntry('GET ' + LowerCase(IntegrationURL() + BrokenPathTok + TrucksPathTok));
+        TokenEntryNo := URLKeyedEntry('POST ' + LowerCase(AlvysSalesMgt.TokenURL()));
+        OtherEntryNo := URLKeyedEntry('POST ' + LowerCase(ExampleURLTok + ExampleEndpointTok));
+
+        // [WHEN] The keys are rewritten as on upgrade, and the trucks call works
+        AlvysSalesMgt.RewriteURLFailureKeys();
+        AlvysSalesMgt.MarkCallWorked('GET', TrucksPathTok);
+
+        // [THEN] The trucks and token entries carry endpoint keys, and the trucks entry is resolved
+        AlvysEntry.Get(TrucksEntryNo);
+        Assert.AreEqual(AlvysSalesMgt.FailureKey('GET', TrucksPathTok), AlvysEntry."Failure Key", 'The trucks entry should be keyed by its endpoint.');
+        Assert.AreNotEqual(0DT, AlvysEntry."Resolved At", 'The trucks call working should resolve the entry logged at the wrong address.');
+        AlvysEntry.Get(TokenEntryNo);
+        Assert.AreEqual(AlvysSalesMgt.FailureKey('POST', AlvysSalesMgt.TokenEndpoint()), AlvysEntry."Failure Key", 'The token entry should be keyed by the token endpoint.');
+        Assert.AreEqual(0DT, AlvysEntry."Resolved At", 'The token entry should stay open.');
+        AlvysEntry.Get(OtherEntryNo);
+        Assert.AreEqual('POST ' + LowerCase(ExampleURLTok + ExampleEndpointTok), AlvysEntry."Failure Key", 'A key naming no endpoint the app logs should be left as it was.');
+
+        // Not resolved by any real call, so closed here to keep it out of the company's open list
+        AlvysEntry."Resolved At" := CurrentDateTime();
+        AlvysEntry.Modify();
+        AlvysSalesMgt.MarkCallWorked('POST', AlvysSalesMgt.TokenEndpoint());
+    end;
+
+#if not PRODUCTION
+    [Test]
+#endif
+    procedure PollFailureAtAWrongURLIsResolvedOnceTheURLIsFixed()
+    var
+        AlvysEntry: Record "BAASI Alvys Sales Entry";
+        TriggerDeduction: Record "BAASI Alvys Deduction";
+        GoodURL: Text[1024];
+        Succeeded: Boolean;
+    begin
+        // [SCENARIO] The setup's Integration URL is wrong, so the poll's deduction search fails and
+        // is logged. Once the URL is put right, the next poll's search works and closes the entry.
+        // Needs the setup's own credentials to work.
+        Initialize();
+        UnpaidDeduction(TriggerDeduction);
+
+        // [WHEN] The poll runs as the job queue runs it with a wrong Integration URL
+        GoodURL := CopyStr(IntegrationURL(), 1, MaxStrLen(GoodURL));
+        SetIntegrationURL(CopyStr(GoodURL + BrokenPathTok, 1, MaxStrLen(GoodURL)));
+        Commit();
+        ClearLastError();
+        Succeeded := Codeunit.Run(Codeunit::"BAASI Alvys Settlement Poll");
+        SetIntegrationURL(GoodURL);
+        Commit();
+
+        // [THEN] It ended normally with the search logged, open
+        Assert.IsTrue(Succeeded, StrSubstNo('A scheduled poll should end normally when Alvys fails: %1', GetLastErrorText()));
+        OwnEntries(AlvysEntry);
+        AlvysEntry.SetRange("Failure Key", AlvysSalesMgt.FailureKey('POST', DeductionSearchPathTok));
+        Assert.AreEqual(1, AlvysEntry.Count(), StrSubstNo('The search at the wrong address should be logged once; check the setup''s Alvys credentials: %1', TokenFailureText()));
+        AlvysEntry.FindFirst();
+        Assert.AreEqual(0DT, AlvysEntry."Resolved At", 'The entry should be open while the URL is wrong.');
+
+        // [WHEN] The poll runs again with the URL put right
+        Assert.IsTrue(Codeunit.Run(Codeunit::"BAASI Alvys Settlement Poll"), GetLastErrorText());
+
+        // [THEN] The same entry is resolved and no new one was opened
+        AlvysEntry.FindFirst();
+        Assert.AreNotEqual(0DT, AlvysEntry."Resolved At", StrSubstNo('The search working at the fixed URL should resolve the entry; check the setup''s Alvys credentials: %1', TokenFailureText()));
+        Assert.AreEqual(1, AlvysEntry.Count(), 'The search that worked should not log another entry.');
+
+        DeleteDeduction(TriggerDeduction);
     end;
 
 #if not PRODUCTION
@@ -130,7 +249,7 @@ codeunit 89976 "BAASIT Alvys Poll Fail Tests"
 
         // [THEN] One open entry for the deduction search counts both runs
         OwnEntries(AlvysEntry);
-        AlvysEntry.SetRange("Failure Key", AlvysSalesMgt.FailureKey('POST', IntegrationURL() + DeductionSearchPathTok));
+        AlvysEntry.SetRange("Failure Key", AlvysSalesMgt.FailureKey('POST', DeductionSearchPathTok));
         AlvysEntry.SetRange("Resolved At", 0DT);
         Assert.AreEqual(1, AlvysEntry.Count(), 'The failing deduction search should be logged once.');
         AlvysEntry.FindFirst();
@@ -194,13 +313,13 @@ codeunit 89976 "BAASIT Alvys Poll Fail Tests"
         // [THEN] The run ended normally and the token request is logged once, open
         Assert.IsTrue(Succeeded, StrSubstNo('A scheduled poll should end normally when the token request fails: %1', GetLastErrorText()));
         OwnEntries(AlvysEntry);
-        AlvysEntry.SetRange("Failure Key", AlvysSalesMgt.FailureKey('POST', AlvysSalesMgt.TokenURL()));
+        AlvysEntry.SetRange("Failure Key", AlvysSalesMgt.FailureKey('POST', AlvysSalesMgt.TokenEndpoint()));
         AlvysEntry.SetRange("Resolved At", 0DT);
         Assert.AreEqual(1, AlvysEntry.Count(), 'The failed token request should be logged once.');
         AlvysEntry.FindFirst();
         Assert.AreEqual('', AlvysEntry.GetRequestBody(), 'The token request body carries the client secret and must not be logged.');
         // [THEN] The search that could not be sent is not logged as well
-        AlvysEntry.SetRange("Failure Key", AlvysSalesMgt.FailureKey('POST', IntegrationURL() + DeductionSearchPathTok));
+        AlvysEntry.SetRange("Failure Key", AlvysSalesMgt.FailureKey('POST', DeductionSearchPathTok));
         AlvysEntry.SetRange("Resolved At");
         Assert.IsTrue(AlvysEntry.IsEmpty(), 'A search never sent for want of a token should not be logged.');
 
@@ -229,7 +348,7 @@ codeunit 89976 "BAASIT Alvys Poll Fail Tests"
 
         // [THEN] The first entry counts two failures and was resolved by the run that worked
         OwnEntries(AlvysEntry);
-        AlvysEntry.SetRange("Failure Key", AlvysSalesMgt.FailureKey('POST', IntegrationURL() + DeductionSearchPathTok));
+        AlvysEntry.SetRange("Failure Key", AlvysSalesMgt.FailureKey('POST', DeductionSearchPathTok));
         Assert.AreEqual(2, AlvysEntry.Count(), 'A failure after a run that worked should make a second entry.');
         AlvysEntry.FindFirst();
         Assert.AreEqual(2, AlvysEntry."Failure Count", 'The first entry should count the two failed runs.');
@@ -371,7 +490,7 @@ codeunit 89976 "BAASIT Alvys Poll Fail Tests"
 
         // [THEN] One open entry for the trucks call counts both runs
         OwnEntries(AlvysEntry);
-        AlvysEntry.SetRange("Failure Key", AlvysSalesMgt.FailureKey('GET', IntegrationURL() + TrucksPathTok));
+        AlvysEntry.SetRange("Failure Key", AlvysSalesMgt.FailureKey('GET', TrucksPathTok));
         AlvysEntry.SetRange("Resolved At", 0DT);
         Assert.AreEqual(1, AlvysEntry.Count(), 'The failing trucks call should be logged once.');
         AlvysEntry.FindFirst();
@@ -447,7 +566,7 @@ codeunit 89976 "BAASIT Alvys Poll Fail Tests"
     var
         AlvysEntry: Record "BAASI Alvys Sales Entry";
     begin
-        AlvysEntry.SetRange("Failure Key", AlvysSalesMgt.FailureKey('POST', AlvysSalesMgt.TokenURL()));
+        AlvysEntry.SetRange("Failure Key", AlvysSalesMgt.FailureKey('POST', AlvysSalesMgt.TokenEndpoint()));
         AlvysEntry.SetRange("Resolved At", 0DT);
         if AlvysEntry.FindLast() then
             exit(AlvysEntry."Error Message");
@@ -525,6 +644,37 @@ codeunit 89976 "BAASIT Alvys Poll Fail Tests"
         Assert.Fail('The company needs a closed posted sales invoice for the closed invoice tests.');
     end;
 
+    local procedure SetIntegrationURL(URL: Text[1024])
+    var
+        AlvysSetup: Record "BAASI Alvys Sales Setup";
+    begin
+        AlvysSetup.Get();
+        AlvysSetup."Integration URL" := URL;
+        AlvysSetup.Modify();
+    end;
+
+    /// <summary>
+    /// An open failure entry keyed the 27.0.1.6 way, by method and full URL.
+    /// </summary>
+    local procedure URLKeyedEntry(URLFailureKey: Text): Integer
+    var
+        AlvysEntry: Record "BAASI Alvys Sales Entry";
+        EntryNo: Integer;
+    begin
+        if AlvysEntry.FindLast() then
+            EntryNo := AlvysEntry."Entry No.";
+        AlvysEntry.Init();
+        AlvysEntry."Entry No." := EntryNo + 1;
+        AlvysEntry.Direction := AlvysEntry.Direction::Outbound;
+        AlvysEntry.URL := CopyStr(URLFailureKey.Substring(URLFailureKey.IndexOf(' ') + 1), 1, MaxStrLen(AlvysEntry.URL));
+        AlvysEntry."Error Message" := StrSubstNo(TraceErrorTok, EntryNo + 1);
+        AlvysEntry."Failure Key" := CopyStr(URLFailureKey, 1, MaxStrLen(AlvysEntry."Failure Key"));
+        AlvysEntry."Failure Count" := 1;
+        AlvysEntry."Last Failed At" := CurrentDateTime();
+        AlvysEntry.Insert();
+        exit(AlvysEntry."Entry No.");
+    end;
+
     local procedure IntegrationURL(): Text
     var
         AlvysSetup: Record "BAASI Alvys Sales Setup";
@@ -573,7 +723,7 @@ codeunit 89976 "BAASIT Alvys Poll Fail Tests"
         ClearToken();
         Clear(AlvysSalesMgt);
         Clear(AlvysSettlementPoll);
-        ResolveOpenFailures(AlvysSetup."Integration URL");
+        ResolveOpenFailures();
         if AlvysEntry.FindLast() then
             TestStartEntryNo := AlvysEntry."Entry No."
         else
@@ -586,16 +736,16 @@ codeunit 89976 "BAASIT Alvys Poll Fail Tests"
     /// Under the no-rollback runner this closes the company's real open entries for those calls
     /// too; the next real failure opens a new one.
     /// </summary>
-    local procedure ResolveOpenFailures(BaseURL: Text)
+    local procedure ResolveOpenFailures()
     begin
-        AlvysSalesMgt.MarkCallWorked('POST', BaseURL + DeductionSearchPathTok);
-        AlvysSalesMgt.MarkCallWorked('POST', BaseURL + StatementSearchPathTok);
-        AlvysSalesMgt.MarkCallWorked('GET', BaseURL + TrucksPathTok);
-        AlvysSalesMgt.MarkCallWorked('GET', BaseURL + DriversPathTok);
-        AlvysSalesMgt.MarkCallWorked('POST', AlvysSalesMgt.TokenURL());
-        AlvysSalesMgt.MarkCallWorked('POST', ExampleURLTok);
-        AlvysSalesMgt.MarkCallWorked('GET', ExampleURLTok);
-        AlvysSalesMgt.MarkCallWorked('POST', ExampleOtherURLTok);
+        AlvysSalesMgt.MarkCallWorked('POST', DeductionSearchPathTok);
+        AlvysSalesMgt.MarkCallWorked('POST', StatementSearchPathTok);
+        AlvysSalesMgt.MarkCallWorked('GET', TrucksPathTok);
+        AlvysSalesMgt.MarkCallWorked('GET', DriversPathTok);
+        AlvysSalesMgt.MarkCallWorked('POST', AlvysSalesMgt.TokenEndpoint());
+        AlvysSalesMgt.MarkCallWorked('POST', ExampleEndpointTok);
+        AlvysSalesMgt.MarkCallWorked('GET', ExampleEndpointTok);
+        AlvysSalesMgt.MarkCallWorked('POST', ExampleOtherEndpointTok);
     end;
 
     local procedure OwnEntries(var AlvysEntry: Record "BAASI Alvys Sales Entry")
@@ -613,8 +763,12 @@ codeunit 89976 "BAASIT Alvys Poll Fail Tests"
         AlvysSalesMgt: Codeunit "BAASI Alvys Sales Mgt.";
         AlvysSettlementPoll: Codeunit "BAASI Alvys Settlement Poll";
         TestStartEntryNo: Integer;
-        ExampleURLTok: Label 'https://alvys.example.com/api/p/v1.0/deductions/search', Locked = true;
-        ExampleOtherURLTok: Label 'https://alvys.example.com/api/p/v1.0/driver-settlement-statements/search', Locked = true;
+        ExampleURLTok: Label 'https://alvys.example.com/api/p/v1.0/', Locked = true;
+        ExampleOtherURLTok: Label 'https://alvys.example.com/api/p/v1.0-mistyped/', Locked = true;
+        // Endpoints the app never calls, so these tests' entries never share a key with real ones.
+        ExampleEndpointTok: Label 'baasit-example/search', Locked = true;
+        ExampleOtherEndpointTok: Label 'baasit-example/other', Locked = true;
+        BrokenPathTok: Label 'baasit-broken/', Locked = true;
         TraceErrorTok: Label '{"status":500,"trace_id":"trace-%1"}', Locked = true;
         DeductionSearchPathTok: Label 'deductions/search', Locked = true;
         TrucksPathTok: Label 'trucks', Locked = true;
