@@ -44,6 +44,10 @@ page 80849 "BAASI Alvys Sales Entry API"
                 field(response; Rec.Response) { }
                 field(errorMessage; Rec."Error Message") { }
                 field(errorStack; ErrorStack) { }
+                field(failureKey; Rec."Failure Key") { }
+                field(failureCount; Rec."Failure Count") { }
+                field(lastFailedAt; Rec."Last Failed At") { }
+                field(resolvedAt; Rec."Resolved At") { }
             }
         }
     }
