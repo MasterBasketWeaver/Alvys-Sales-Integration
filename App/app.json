@@ -5,6 +5,7 @@
   "publisher": "BryanA BC Developments Inc.",
   "logo": "./Logo/BryanALogo.jpg",
   "version": "27.0.1.7",
+  "version": "27.0.1.6",
   "runtime": "16.0",
   "target": "Cloud",
   "application": "27.0.0.0",
