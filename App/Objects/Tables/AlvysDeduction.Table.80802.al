@@ -185,4 +185,14 @@ table 80802 "BAASI Alvys Deduction"
         SplitPart.SetRange("Split From Entry No.", "Entry No.");
         exit(SplitPart.FindSet());
     end;
+
+    /// <summary>
+    /// Leaves out the deductions dated before the setup's "Ignore Deductions Before" date; a blank
+    /// date leaves every deduction in. Deductions with no date of their own stay in.
+    /// </summary>
+    procedure SetCutoffFilter(CutoffDate: Date)
+    begin
+        if CutoffDate <> 0D then
+            Rec.SetFilter(Date, '%1|>=%2', 0D, CutoffDate);
+    end;
 }

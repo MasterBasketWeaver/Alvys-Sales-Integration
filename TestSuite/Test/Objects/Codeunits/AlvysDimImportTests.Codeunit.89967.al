@@ -303,6 +303,78 @@ codeunit 89967 "BAASIT Alvys Dim Import Tests"
 #if not PRODUCTION
     [Test]
 #endif
+    procedure ImportTrucksIgnoresUnappliedDeductionsBeforeTheCutoff()
+    var
+        DimValue: Record "Dimension Value";
+        Trucks, FleetrockUnits, FleetrockDrivers : JsonArray;
+    begin
+        // [SCENARIO] The poll never applies a deduction dated before the setup's "Ignore Deductions
+        // Before", so such a deduction must not keep its inactive truck from being blocked. One
+        // already applied still holds the truck: its payment line waits to post with the truck on
+        // it. Deductions on or after the cutoff, and ones with no date, hold it as before.
+        Initialize();
+        SetCutoff(WorkDate());
+
+        // [GIVEN] Inactive trucks, each with one unposted settlement: before the cutoff and not
+        // applied; before the cutoff and applied; on the cutoff; with no date
+        InsertDimValue(TruckDimTok, 'BT-956', '', false);
+        DateTruckDeduction(InsertTruckDeduction('BT-956', 'TR-BT-956', false, false, 0), CalcDate('<-1D>', WorkDate()), false);
+        InsertDimValue(TruckDimTok, 'BT-957', '', false);
+        DateTruckDeduction(InsertTruckDeduction('BT-957', 'TR-BT-957', false, false, 0), CalcDate('<-1D>', WorkDate()), true);
+        InsertDimValue(TruckDimTok, 'BT-958', '', false);
+        DateTruckDeduction(InsertTruckDeduction('BT-958', 'TR-BT-958', false, false, 0), WorkDate(), false);
+        InsertDimValue(TruckDimTok, 'BT-959', '', false);
+        InsertTruckDeduction('BT-959', 'TR-BT-959', false, false, 0);
+        Trucks.Add(Truck('BT-956', InactiveTok));
+        Trucks.Add(Truck('BT-957', InactiveTok));
+        Trucks.Add(Truck('BT-958', InactiveTok));
+        Trucks.Add(Truck('BT-959', InactiveTok));
+
+        // [WHEN] The trucks are imported
+        DimensionImport.ImportTrucks(TruckDimTok, Trucks, FleetrockUnits, FleetrockDrivers);
+        SetCutoff(CompanyCutoffDate);
+
+        // [THEN] Only the truck whose deduction is ignored is blocked
+        DimValue.Get(TruckDimTok, 'BT-956');
+        Assert.IsTrue(DimValue.Blocked, 'An unapplied deduction before the cutoff should not hold its truck.');
+        DimValue.Get(TruckDimTok, 'BT-957');
+        Assert.IsFalse(DimValue.Blocked, 'An applied deduction still to post should hold its truck whatever its date.');
+        DimValue.Get(TruckDimTok, 'BT-958');
+        Assert.IsFalse(DimValue.Blocked, 'A deduction dated on the cutoff should hold its truck.');
+        DimValue.Get(TruckDimTok, 'BT-959');
+        Assert.IsFalse(DimValue.Blocked, 'A deduction with no date should hold its truck as before.');
+    end;
+
+#if not PRODUCTION
+    [Test]
+#endif
+    procedure ImportTrucksWithoutCutoffHoldsForOldDeductions()
+    var
+        DimValue: Record "Dimension Value";
+        Trucks, FleetrockUnits, FleetrockDrivers : JsonArray;
+    begin
+        // [SCENARIO] A blank "Ignore Deductions Before" leaves every deduction in: an old unapplied
+        // deduction holds its inactive truck.
+        Initialize();
+        SetCutoff(0D);
+
+        // [GIVEN] An inactive truck with an unapplied deduction dated a year back
+        InsertDimValue(TruckDimTok, 'BT-960', '', false);
+        DateTruckDeduction(InsertTruckDeduction('BT-960', 'TR-BT-960', false, false, 0), CalcDate('<-1Y>', WorkDate()), false);
+        Trucks.Add(Truck('BT-960', InactiveTok));
+
+        // [WHEN] The trucks are imported
+        DimensionImport.ImportTrucks(TruckDimTok, Trucks, FleetrockUnits, FleetrockDrivers);
+        SetCutoff(CompanyCutoffDate);
+
+        // [THEN] It is not blocked
+        DimValue.Get(TruckDimTok, 'BT-960');
+        Assert.IsFalse(DimValue.Blocked, 'Without a cutoff, an old unposted deduction should hold its truck.');
+    end;
+
+#if not PRODUCTION
+    [Test]
+#endif
     procedure ImportTrucksDoesNotBlockTruckInShop()
     var
         DimValue: Record "Dimension Value";
@@ -955,11 +1027,13 @@ codeunit 89967 "BAASIT Alvys Dim Import Tests"
         if not IsInitialized then begin
             CompanyTruckDimension := FleetrockSetup."Truck Dimension Code";
             CompanyDriverDimension := AlvysSetup."Driver Code Dimension";
+            CompanyCutoffDate := AlvysSetup."Deduction Cutoff Date";
             IsInitialized := true;
         end;
         FleetrockSetup."Truck Dimension Code" := CompanyTruckDimension;
         FleetrockSetup.Modify();
         AlvysSetup."Driver Code Dimension" := CompanyDriverDimension;
+        AlvysSetup."Deduction Cutoff Date" := CompanyCutoffDate;
         AlvysSetup.Modify();
         CreateDimension(TruckDimTok);
         CreateDimension(DriverDimTok);
@@ -1059,6 +1133,25 @@ codeunit 89967 "BAASIT Alvys Dim Import Tests"
         exit(AlvysDeduction."Entry No.");
     end;
 
+    local procedure SetCutoff(CutoffDate: Date)
+    var
+        AlvysSetup: Record "BAASI Alvys Sales Setup";
+    begin
+        AlvysSetup.Get();
+        AlvysSetup."Deduction Cutoff Date" := CutoffDate;
+        AlvysSetup.Modify();
+    end;
+
+    local procedure DateTruckDeduction(EntryNo: Integer; DeductionDate: Date; SettlementApplied: Boolean)
+    var
+        AlvysDeduction: Record "BAASI Alvys Deduction";
+    begin
+        AlvysDeduction.Get(EntryNo);
+        AlvysDeduction.Date := DeductionDate;
+        AlvysDeduction."Settlement Applied" := SettlementApplied;
+        AlvysDeduction.Modify(true);
+    end;
+
     local procedure MarkSettlementPosted(EntryNo: Integer)
     var
         AlvysDeduction: Record "BAASI Alvys Deduction";
@@ -1120,6 +1213,7 @@ codeunit 89967 "BAASIT Alvys Dim Import Tests"
         DimensionImport: Codeunit "BAASI Alvys Driver/Truck Imp.";
         JsonMgt: Codeunit "BAAPI Json Mgt.";
         CompanyTruckDimension, CompanyDriverDimension : Code[20];
+        CompanyCutoffDate: Date;
         IsInitialized: Boolean;
         TruckDimTok: Label 'BAASIT-TRUCK', Locked = true;
         DriverDimTok: Label 'BAASIT-DRIVER', Locked = true;

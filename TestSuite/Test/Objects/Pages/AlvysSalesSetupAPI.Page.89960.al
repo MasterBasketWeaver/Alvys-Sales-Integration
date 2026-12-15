@@ -54,6 +54,7 @@ page 89960 "BAASIT Alvys Sales Setup API"
                 field(paymentJournalBatch; Rec."Payment Journal Batch") { }
                 field(balAccountNo; Rec."Bal. Account No.") { }
                 field(autoPostDeductions; Rec."Auto-Post Deductions") { }
+                field(deductionCutoffDate; Rec."Deduction Cutoff Date") { }
                 field(accessTokenExpiryDate; Rec."Access Token Expiry Date")
                 {
                     Editable = false;
