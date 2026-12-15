@@ -306,7 +306,8 @@ codeunit 89985 "BAASIT Fleetrock Paid Sync"
         AlvysSetup: Record "BAASI Alvys Sales Setup";
         GenJnlLine, LastGenJnlLine : Record "Gen. Journal Line";
         CustLedgerEntry: Record "Cust. Ledger Entry";
-        LastEntryNo, ReservedLineNo : Integer;
+        LastEntryNo, ReservedLineNo, LineNo : Integer;
+        DocumentNo: Code[20];
     begin
         AlvysSetup.Get();
         ClearSettlementBatch();
@@ -336,8 +337,17 @@ codeunit 89985 "BAASIT Fleetrock Paid Sync"
         GenJnlLine.Validate("Dimension Set ID", SalesInvHeader."Dimension Set ID");
         GenJnlLine.Validate("Applies-to Doc. Type", GenJnlLine."Applies-to Doc. Type"::Invoice);
         GenJnlLine.Validate("Applies-to Doc. No.", SalesInvHeader."No.");
+        // What the Alvys MEM App does for settlement lines (OnBeforeGenJnlLineModify): MEM's batch
+        // posting, and Nalashaa's apply check with it, filter on BssiOriginalEntityID <> '', and MEM
+        // leaves it blank in a company without a MEM license, so the line would be skipped silently.
+        if GenJnlLine."Shortcut Dimension 1 Code" <> '' then begin
+            GenJnlLine.Validate(BssiEntityID, GenJnlLine."Shortcut Dimension 1 Code");
+            GenJnlLine.BssiOriginalEntityID := GenJnlLine.BssiEntityID;
+        end;
         GenJnlLine.Modify(true);
         Assert.IsTrue(GenJnlLine.IsApplied(), StrSubstNo('The payment line should be applied to invoice %1.', SalesInvHeader."No."));
+        DocumentNo := GenJnlLine."Document No.";
+        LineNo := GenJnlLine."Line No.";
 
         // Gen. Jnl.-Post Batch raises OnBeforeCode before it filters to the line's batch, and
         // Nalashaa ApplicationCheckJournals refuses the posting there if any line its record's
@@ -351,10 +361,19 @@ codeunit 89985 "BAASIT Fleetrock Paid Sync"
         Commit();
         Assert.IsTrue(Codeunit.Run(Codeunit::"Gen. Jnl.-Post Batch", GenJnlLine), StrSubstNo('The payment should post: %1', GetLastErrorText()));
 
+        // Batch posting skips lines its filters leave out without an error, so a line still in the
+        // batch means nothing was posted.
+        Assert.IsFalse(LastGenJnlLine.Get(AlvysSetup."Payment Journal Template", AlvysSetup."Payment Journal Batch", LineNo),
+            StrSubstNo('Batch %1/%2 posted without posting payment line %3 (Document No. %4, customer %5, entity %6/%7).',
+                AlvysSetup."Payment Journal Template", AlvysSetup."Payment Journal Batch", LineNo, DocumentNo, SalesInvHeader."Bill-to Customer No.",
+                LastGenJnlLine.BssiEntityID, LastGenJnlLine.BssiOriginalEntityID));
+
         CustLedgerEntry.SetFilter("Entry No.", '>%1', LastEntryNo);
         CustLedgerEntry.SetRange("Customer No.", SalesInvHeader."Bill-to Customer No.");
         CustLedgerEntry.SetRange("Document Type", CustLedgerEntry."Document Type"::Payment);
-        Assert.IsTrue(CustLedgerEntry.FindFirst(), 'The payment should have a customer ledger entry.');
+        Assert.IsTrue(CustLedgerEntry.FindFirst(),
+            StrSubstNo('No Payment customer ledger entry after entry %1 for customer %2 (journal Document No. %3, applied to invoice %4).',
+                LastEntryNo, SalesInvHeader."Bill-to Customer No.", DocumentNo, SalesInvHeader."No."));
         exit(CustLedgerEntry."Entry No.");
     end;
 
