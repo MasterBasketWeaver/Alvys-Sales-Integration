@@ -11,9 +11,10 @@ codeunit 80807 "BAASI Alvys Driver/Truck Imp."
 
     trigger OnRun()
     begin
-        // How the job queue reaches the import. A failed Alvys call is committed to the entry log
-        // before the error, since a scheduled run has nobody watching it fail; a run from the setup
-        // page leaves this false and shows the error instead.
+        // How the job queue reaches the import. A failed Alvys call must not end a scheduled run in
+        // an error: a recurring job queue entry that errors is left in Error after its retries and
+        // never runs again. The call is logged and the run ends normally, for the next run to try
+        // again. A run from the setup page leaves this false and shows the error instead.
         ScheduledRun := true;
         ImportTrucksAndDrivers();
     end;
@@ -32,8 +33,10 @@ codeunit 80807 "BAASI Alvys Driver/Truck Imp."
             Error(NoDimensionsErr, FleetrockSetup.FieldCaption("Truck Dimension Code"), FleetrockSetup.TableCaption(), AlvysSetup.FieldCaption("Driver Code Dimension"), AlvysSetup.TableCaption());
 
         if FleetrockSetup."Truck Dimension Code" <> '' then begin
-            if not AlvysSalesMgt.GetTrucks(Items, ErrorText) then
-                RaiseListError(ErrorText);
+            if not AlvysSalesMgt.GetTrucks(Items, ErrorText) then begin
+                ListCallFailed(ErrorText);
+                exit;
+            end;
             // A company without Fleetrock still gets its trucks, only unnamed.
             if not FleetrockMgt.TryToGetUnits(FleetrockUnits) then
                 Clear(FleetrockUnits);
@@ -41,8 +44,10 @@ codeunit 80807 "BAASI Alvys Driver/Truck Imp."
         end;
 
         if AlvysSetup."Driver Code Dimension" <> '' then begin
-            if not AlvysSalesMgt.GetDrivers(Items, ErrorText) then
-                RaiseListError(ErrorText);
+            if not AlvysSalesMgt.GetDrivers(Items, ErrorText) then begin
+                ListCallFailed(ErrorText);
+                exit;
+            end;
             ImportDrivers(AlvysSetup."Driver Code Dimension", Items);
         end;
     end;
@@ -128,6 +133,8 @@ codeunit 80807 "BAASI Alvys Driver/Truck Imp."
         AlvysDeduction.SetFilter("Posted Document No.", '<>%1', '');
         AlvysDeduction.SetRange("Split in Alvys", false);
         AlvysDeduction.SetRange("Settlement Posted", false);
+        // Counted as settled without a payment line, so there is nothing left for the truck to post.
+        AlvysDeduction.SetRange("Invoice Already Closed", false);
         AlvysDeduction.SetRange("Truck Number", DimensionValue.Code);
         if not AlvysDeduction.IsEmpty() then
             exit(true);
@@ -214,11 +221,14 @@ codeunit 80807 "BAASI Alvys Driver/Truck Imp."
                 DimValue.Modify(true);
     end;
 
-    local procedure RaiseListError(ErrorText: Text)
+    /// <summary>
+    /// The failed call is already logged. A scheduled run stops there without an error, leaving the
+    /// rest for the next run rather than adding another timeout while Alvys is down.
+    /// </summary>
+    local procedure ListCallFailed(ErrorText: Text)
     begin
-        if ScheduledRun then
-            Commit();
-        Error(ErrorText);
+        if not ScheduledRun then
+            Error(ErrorText);
     end;
 
     var

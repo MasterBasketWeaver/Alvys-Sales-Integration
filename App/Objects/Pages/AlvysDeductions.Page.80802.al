@@ -67,6 +67,7 @@ page 80802 "BAASI Alvys Deductions"
                 field("Settlement Applied At"; Rec."Settlement Applied At") { }
                 field("Settlement Posted"; Rec."Settlement Posted") { }
                 field("Posted DateTime"; Rec."Posted DateTime") { }
+                field("Invoice Already Closed"; Rec."Invoice Already Closed") { }
                 field("Document Type"; Rec."Document Type") { }
                 field("Document No."; Rec."Document No.")
                 {
@@ -138,6 +139,11 @@ page 80802 "BAASI Alvys Deductions"
                         Rec.Get(Rec."Entry No.");
                     end;
                     ErrorText := AlvysSettlementPoll.ApplySettledDeduction(Rec);
+                    // Counted as settled with nothing to post; an error would undo that.
+                    if Rec."Invoice Already Closed" then begin
+                        Message(ErrorText);
+                        exit;
+                    end;
                     if ErrorText <> '' then
                         Error(ErrorText);
 
