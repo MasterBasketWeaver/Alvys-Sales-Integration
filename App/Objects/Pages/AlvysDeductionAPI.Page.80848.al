@@ -57,6 +57,7 @@ page 80848 "BAASI Alvys Deduction API"
                 field(statementDate; Rec."Statement Date") { }
                 field(settlementApplied; Rec."Settlement Applied") { }
                 field(settlementAppliedAt; Rec."Settlement Applied At") { }
+                field(invoiceAlreadyClosed; Rec."Invoice Already Closed") { }
                 field(settlementPosted; Rec."Settlement Posted") { }
                 field(postedDateTime; Rec."Posted DateTime") { }
                 field(documentType; Rec."Document Type") { }
