@@ -10,9 +10,16 @@ The session lives in the ALVYS_ENV environment's persistent Chromium profile in 
 (.alvysprofile for test, .alvysprofile-prod for production; see alvys_env.py). An expired
 session is signed back in from `cred` (alvys-web-user, alvys-web-password) without asking anything, as long as the profile
 still remembers this device for MFA ("Remember this device for 30 days"). When that lapses Alvys
-asks for an authenticator code, which only the user has; alvys-login.py takes it.
+asks for an authenticator code: it is generated from the authenticator's setup key in `cred`
+(alvys-web-totp-secret) when that is stored, else alvys-login.py takes one from the user.
 """
+import base64
+import hashlib
+import hmac
 import re
+import struct
+import subprocess
+import time
 
 from playwright.sync_api import sync_playwright
 
@@ -23,6 +30,12 @@ BASE = PROJECT_ROOT
 SETTLEMENTS_URL = "https://app.alvys.com/accounting/driver-settlements"
 OTP_URL_PART = "mfa-otp-challenge"
 ORG_PICKER_URL_PART = "organization-picker"
+# The app.alvys.com login is one user for both organizations, so one authenticator covers both.
+TOTP_SECRET_CRED = "alvys-web-totp-secret"
+TOTP_STEP_SECONDS = 30
+TOTP_DIGITS = 6
+# A code with less time than this left may expire before Auth0 checks it; wait for the next one.
+TOTP_MIN_SECONDS_LEFT = 5
 
 
 def log(*a):
@@ -59,10 +72,27 @@ def pick_organization(page):
     page.wait_for_timeout(10000)
 
 
+def totp_code():
+    """The current authenticator code (RFC 6238, SHA-1) from the setup key in `cred`, or None when no
+    key is stored there."""
+    secret = subprocess.run(["cred", "get", TOTP_SECRET_CRED], capture_output=True, text=True).stdout.strip()
+    if not secret:
+        return None
+    key = secret.replace(" ", "").upper()
+    key = base64.b32decode(key + "=" * (-len(key) % 8))
+    if TOTP_STEP_SECONDS - time.time() % TOTP_STEP_SECONDS < TOTP_MIN_SECONDS_LEFT:
+        time.sleep(TOTP_MIN_SECONDS_LEFT)
+    counter = int(time.time() // TOTP_STEP_SECONDS)
+    digest = hmac.new(key, struct.pack(">Q", counter), hashlib.sha1).digest()
+    offset = digest[-1] & 0x0F
+    number = struct.unpack(">I", digest[offset:offset + 4])[0] & 0x7FFFFFFF
+    return str(number % 10 ** TOTP_DIGITS).zfill(TOTP_DIGITS)
+
+
 def sign_in(page, code=None):
     """Sign in on the Auth0 page the app redirected to: username, then password, then the
-    authenticator code if Alvys asks for one, then the ALVYS_ENV organization. Without a code, a
-    code prompt is an error naming alvys-login.py, since only the user can supply it."""
+    authenticator code if Alvys asks for one (the one given, else one generated from the setup key in
+    `cred`), then the ALVYS_ENV organization. With neither, a code prompt is an error."""
     from bc_session import cred_get
     user, pwd = cred_get("alvys-web-user"), cred_get("alvys-web-password")
     pick_organization(page)
@@ -77,9 +107,12 @@ def sign_in(page, code=None):
         field.press("Enter")
         page.wait_for_timeout(10000)
     if OTP_URL_PART in page.url:
-        if not code:
-            raise RuntimeError("Alvys wants an authenticator code; run Tools/alvys-login.py <code>.")
         field = _visible(page, ["input[name=code]", "input[autocomplete=one-time-code]"])
+        # Made only now, at the code page, so it has its full 30 seconds left when it goes in.
+        code = code or totp_code()
+        if not code:
+            raise RuntimeError(f"Alvys wants an authenticator code; store the setup key as `cred` {TOTP_SECRET_CRED} "
+                               "or run Tools/alvys-login.py <code>.")
         field.fill(code)
         remember = _visible(page, ["input[name=rememberBrowser]"])
         # The checkbox's styled label sits over it and takes real clicks.
