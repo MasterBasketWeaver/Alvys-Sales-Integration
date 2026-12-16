@@ -332,6 +332,98 @@ codeunit 89986 "BAASIT Payment Reversal Tests"
 #if not PRODUCTION
     [Test]
 #endif
+    procedure ApplyByHandRefusedWhileThePaymentIsUnapplied()
+    var
+        SalesInvHeader: Record "Sales Invoice Header";
+        AlvysDeduction, StaleDeduction : Record "BAASI Alvys Deduction";
+        GenJnlLine: Record "Gen. Journal Line";
+        PaymentEntryNo, LastEntryNo : Integer;
+        InvoiceAmount: Decimal;
+        ErrorText: Text;
+    begin
+        // [SCENARIO] The unapplied payment is still an open credit on the customer, so Apply Settled
+        // Deduction must not write a second payment for the reopened invoice. Once the payment is
+        // applied again, the action behaves as before: the settlement is posted, so it is refused.
+        Initialize();
+
+        // [GIVEN] A flagged deduction on an invoice reopened by an unapply, and the deduction as the
+        // page showed it before the unapply
+        PrepareInvoice(SalesInvHeader);
+        InvoiceAmount := InvoiceRemainingAmount(SalesInvHeader);
+        SettledDeduction(SalesInvHeader."No.", -InvoiceAmount, 0, false, AlvysDeduction);
+        PaymentEntryNo := PostPayment(SalesInvHeader, SalesInvHeader."Posting Date");
+        StaleDeduction.Get(AlvysDeduction."Entry No.");
+        UnapplyPayment(PaymentEntryNo);
+        AssertFlaggedOnly(AlvysDeduction);
+        LastEntryNo := LastCustLedgerEntryNo();
+
+        // [WHEN] The action's checks and the settlement it runs are tried, on the current and on the
+        // stale record
+        // [THEN] Each is refused with the text that says what to do
+        Assert.IsFalse(TryTestCanApplyByHand(AlvysDeduction), 'Apply Settled Deduction should be refused while the payment is unapplied.');
+        Assert.ExpectedError(PaymentReversedText(SalesInvHeader."No."));
+        Assert.IsFalse(TryTestCanApplyByHand(StaleDeduction), 'Apply Settled Deduction should be refused on a record read before the unapply.');
+        Assert.ExpectedError(PaymentReversedText(SalesInvHeader."No."));
+        Assert.IsFalse(TryApplySettledDeduction(AlvysDeduction), 'The settlement should be refused while the payment is unapplied.');
+        Assert.ExpectedError(PaymentReversedText(SalesInvHeader."No."));
+
+        // [THEN] Nothing was written or posted, and the deduction stays flagged with its one entry
+        GenJnlLine.SetRange("BAASI Alvys Deduction Id", AlvysDeduction.Id);
+        Assert.IsTrue(GenJnlLine.IsEmpty(), 'No settlement line should be written for the reopened invoice.');
+        Assert.AreEqual(LastEntryNo, LastCustLedgerEntryNo(), 'Nothing should be posted.');
+        Assert.IsTrue(InvoiceIsOpen(SalesInvHeader), 'The invoice should stay open.');
+        AssertFlagged(AlvysDeduction, ExpectedEntryText(PaymentNo(PaymentEntryNo), AlvysDeduction, 'unapplied', InvoiceAmount));
+
+        // [WHEN] The original payment is applied to the invoice again
+        ApplyPaymentToInvoice(PaymentEntryNo, SalesInvHeader);
+        AssertNotFlagged(AlvysDeduction, true);
+
+        // [THEN] The action is refused as for any posted settlement, not for the unapply
+        Assert.IsFalse(TryTestCanApplyByHand(AlvysDeduction), 'Apply Settled Deduction should be refused once the settlement counts as posted again.');
+        ErrorText := GetLastErrorText();
+        Assert.IsTrue(StrPos(ErrorText, AlvysDeduction.FieldCaption("Settlement Posted")) > 0, StrSubstNo('The refusal should be about Settlement Posted: %1', ErrorText));
+        Assert.AreEqual(0, StrPos(ErrorText, 'unapplied or reversed'), StrSubstNo('The refusal should no longer mention the unapply: %1', ErrorText));
+    end;
+
+#if not PRODUCTION
+    [Test]
+#endif
+    procedure ApplyByHandRefusedOnceThePaymentIsReversed()
+    var
+        SalesInvHeader: Record "Sales Invoice Header";
+        AlvysDeduction: Record "BAASI Alvys Deduction";
+        GenJnlLine: Record "Gen. Journal Line";
+        PaymentEntryNo, LastEntryNo : Integer;
+        InvoiceAmount: Decimal;
+    begin
+        // [SCENARIO] After the payment is unapplied and reversed, Apply Settled Deduction is still
+        // refused: whoever posts the new payment decides it, not the action.
+        Initialize();
+
+        // [GIVEN] A flagged deduction whose payment was unapplied and reversed
+        PrepareInvoice(SalesInvHeader);
+        InvoiceAmount := InvoiceRemainingAmount(SalesInvHeader);
+        SettledDeduction(SalesInvHeader."No.", -InvoiceAmount, 0, false, AlvysDeduction);
+        PaymentEntryNo := PostPayment(SalesInvHeader, SalesInvHeader."Posting Date");
+        UnapplyPayment(PaymentEntryNo);
+        ReversePayment(PaymentEntryNo);
+        LastEntryNo := LastCustLedgerEntryNo();
+
+        // [WHEN] The action's checks and the settlement it runs are tried
+        // [THEN] Both are refused, nothing is written or posted, and the deduction stays flagged
+        Assert.IsFalse(TryTestCanApplyByHand(AlvysDeduction), 'Apply Settled Deduction should be refused once the payment is reversed.');
+        Assert.ExpectedError(PaymentReversedText(SalesInvHeader."No."));
+        Assert.IsFalse(TryApplySettledDeduction(AlvysDeduction), 'The settlement should be refused once the payment is reversed.');
+        Assert.ExpectedError(PaymentReversedText(SalesInvHeader."No."));
+        GenJnlLine.SetRange("BAASI Alvys Deduction Id", AlvysDeduction.Id);
+        Assert.IsTrue(GenJnlLine.IsEmpty(), 'No settlement line should be written for the reopened invoice.');
+        Assert.AreEqual(LastEntryNo, LastCustLedgerEntryNo(), 'Nothing should be posted.');
+        AssertFlagged(AlvysDeduction, ExpectedEntryText(PaymentNo(PaymentEntryNo), AlvysDeduction, 'reversed', InvoiceAmount));
+    end;
+
+#if not PRODUCTION
+    [Test]
+#endif
     procedure WarningTextForOneInvoice()
     var
         TempAlvysDeduction: Record "BAASI Alvys Deduction" temporary;
@@ -458,6 +550,22 @@ codeunit 89986 "BAASIT Payment Reversal Tests"
         AssertFlaggedOnly(AlvysDeduction);
     end;
 
+    [TryFunction]
+    local procedure TryTestCanApplyByHand(var AlvysDeduction: Record "BAASI Alvys Deduction")
+    var
+        AlvysSettlementPoll: Codeunit "BAASI Alvys Settlement Poll";
+    begin
+        AlvysSettlementPoll.TestCanApplyByHand(AlvysDeduction);
+    end;
+
+    [TryFunction]
+    local procedure TryApplySettledDeduction(var AlvysDeduction: Record "BAASI Alvys Deduction")
+    var
+        AlvysSettlementPoll: Codeunit "BAASI Alvys Settlement Poll";
+    begin
+        AlvysSettlementPoll.ApplySettledDeduction(AlvysDeduction);
+    end;
+
     local procedure Initialize()
     var
         AlvysSetup: Record "BAASI Alvys Sales Setup";
@@ -548,6 +656,11 @@ codeunit 89986 "BAASIT Payment Reversal Tests"
     begin
         exit(StrSubstNo('Payment %1 for the settled Alvys deduction on sales invoice %2 (%3, truck %4) was %5 by %6 on %7. The invoice is open again with %8 remaining, but Alvys still shows the deduction paid. Post a new payment for the invoice, or credit the driver in Alvys if the deduction itself was wrong.',
             Payment, AlvysDeduction."Posted Document No.", AmountText(AlvysDeduction.Amount), AlvysDeduction."Truck Number", ActionWord, UserId(), Format(Today()), AmountText(InvoiceRemaining)));
+    end;
+
+    local procedure PaymentReversedText(InvoiceNo: Code[20]): Text
+    begin
+        exit(StrSubstNo('The payment for this deduction was unapplied or reversed. Re-apply the original payment to sales invoice %1 (Apply Entries), or, only if that payment was reversed, post a new payment for the invoice by hand.', InvoiceNo));
     end;
 
     local procedure AmountText(Amount: Decimal): Text

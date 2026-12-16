@@ -126,11 +126,7 @@ page 80802 "BAASI Alvys Deductions"
                     ErrorText, LineAction : Text;
                     NewLine, IsHandled : Boolean;
                 begin
-                    Rec.TestField("Is Paid", true);
-                    // A split deduction no longer exists in Alvys; its parts carry the settlement.
-                    Rec.TestField("Split in Alvys", false);
-                    Rec.TestField("Settlement Posted", false);
-                    Rec.TestField("Posted Document No.");
+                    AlvysSettlementPoll.TestCanApplyByHand(Rec);
 
                     GenJnlLine.SetRange("BAASI Alvys Deduction Id", Rec."Id");
                     NewLine := GenJnlLine.IsEmpty();
