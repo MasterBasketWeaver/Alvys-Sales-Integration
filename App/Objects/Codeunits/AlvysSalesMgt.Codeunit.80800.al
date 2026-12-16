@@ -504,6 +504,8 @@ codeunit 80800 "BAASI Alvys Sales Mgt."
     /// together: paid once every part is paid, applied once every part is applied, and remaining
     /// whatever its parts have left to apply.
     /// </summary>
+    // Also called from posting subscribers, where the posting user may hold no Alvys permissions.
+    [InherentPermissions(PermissionObjectType::TableData, Database::"BAASI Alvys Deduction", 'RM')]
     internal procedure UpdateSplitDeduction(SplitPartEntryNo: Integer)
     var
         SplitDeduction, SplitPart, Sibling : Record "BAASI Alvys Deduction";

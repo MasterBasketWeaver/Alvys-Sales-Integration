@@ -60,6 +60,8 @@ page 80848 "BAASI Alvys Deduction API"
                 field(invoiceAlreadyClosed; Rec."Invoice Already Closed") { }
                 field(settlementPosted; Rec."Settlement Posted") { }
                 field(postedDateTime; Rec."Posted DateTime") { }
+                field(paymentReversed; Rec."Payment Reversed") { }
+                field(paymentReversedAt; Rec."Payment Reversed At") { }
                 field(documentType; Rec."Document Type") { }
                 field(documentNo; Rec."Document No.") { }
                 field(postedDocumentNo; Rec."Posted Document No.") { }

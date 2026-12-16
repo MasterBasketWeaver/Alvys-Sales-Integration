@@ -135,6 +135,10 @@ codeunit 80807 "BAASI Alvys Driver/Truck Imp."
         // Already applied: its payment line waits in the journal, whatever the deduction's date.
         if HasUnpostedSettlement(DimensionValue, true, 0D) then
             exit(true);
+        // The payment on its invoice was unapplied or reversed: a new payment carries the truck too,
+        // even for an invoice that had been closed by hand.
+        if HasReversedPayment(DimensionValue) then
+            exit(true);
         // Not applied yet: the poll never applies one dated before the cutoff, so such a deduction
         // would keep the truck from being blocked for good.
         exit(HasUnpostedSettlement(DimensionValue, false, CutoffDate));
@@ -151,6 +155,21 @@ codeunit 80807 "BAASI Alvys Driver/Truck Imp."
         AlvysDeduction.SetRange("Settlement Posted", false);
         // Counted as settled without a payment line, so there is nothing left for the truck to post.
         AlvysDeduction.SetRange("Invoice Already Closed", false);
+        exit(HasTruckDeduction(AlvysDeduction, DimensionValue));
+    end;
+
+    local procedure HasReversedPayment(var DimensionValue: Record "Dimension Value"): Boolean
+    var
+        AlvysDeduction: Record "BAASI Alvys Deduction";
+    begin
+        AlvysDeduction.SetRange("Payment Reversed", true);
+        AlvysDeduction.SetFilter("Posted Document No.", '<>%1', '');
+        AlvysDeduction.SetRange("Split in Alvys", false);
+        exit(HasTruckDeduction(AlvysDeduction, DimensionValue));
+    end;
+
+    local procedure HasTruckDeduction(var AlvysDeduction: Record "BAASI Alvys Deduction"; var DimensionValue: Record "Dimension Value"): Boolean
+    begin
         AlvysDeduction.SetRange("Truck Number", DimensionValue.Code);
         if not AlvysDeduction.IsEmpty() then
             exit(true);

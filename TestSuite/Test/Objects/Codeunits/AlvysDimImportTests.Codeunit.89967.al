@@ -267,6 +267,50 @@ codeunit 89967 "BAASIT Alvys Dim Import Tests"
 #if not PRODUCTION
     [Test]
 #endif
+    procedure ImportTrucksKeepsInactiveTruckOpenWhileItsPaymentIsReversed()
+    var
+        AlvysDeduction: Record "BAASI Alvys Deduction";
+        DimValue: Record "Dimension Value";
+        Trucks, FleetrockUnits, FleetrockDrivers : JsonArray;
+        EntryNo: Integer;
+    begin
+        // [SCENARIO] Once the payment on a settled deduction's invoice is unapplied or reversed, a
+        // new payment has to post with the invoice's truck, so the truck stays unblocked; this holds
+        // for an invoice paid by hand ("Invoice Already Closed") too, until the flag is cleared.
+        Initialize();
+
+        // [GIVEN] An inactive truck whose only deduction was settled on a hand-paid invoice whose
+        // payment has since been reversed
+        InsertDimValue(TruckDimTok, 'BT-961', '', false);
+        EntryNo := InsertTruckDeduction('BT-961', 'TR-BT-961', false, false, 0);
+        AlvysDeduction.Get(EntryNo);
+        AlvysDeduction."Settlement Applied" := true;
+        AlvysDeduction."Invoice Already Closed" := true;
+        AlvysDeduction."Payment Reversed" := true;
+        AlvysDeduction.Modify(true);
+        Trucks.Add(Truck('BT-961', InactiveTok));
+
+        // [WHEN] The trucks are imported
+        DimensionImport.ImportTrucks(TruckDimTok, Trucks, FleetrockUnits, FleetrockDrivers);
+
+        // [THEN] It is not blocked
+        DimValue.Get(TruckDimTok, 'BT-961');
+        Assert.IsFalse(DimValue.Blocked, 'An inactive truck with a reversed payment to replace should not be blocked.');
+
+        // [WHEN] The invoice is closed again, clearing the flag, and the trucks are imported again
+        AlvysDeduction.Get(EntryNo);
+        AlvysDeduction."Payment Reversed" := false;
+        AlvysDeduction.Modify(true);
+        DimensionImport.ImportTrucks(TruckDimTok, Trucks, FleetrockUnits, FleetrockDrivers);
+
+        // [THEN] It is blocked
+        DimValue.Get(TruckDimTok, 'BT-961');
+        Assert.IsTrue(DimValue.Blocked, 'An inactive truck should be blocked once nothing is left to post.');
+    end;
+
+#if not PRODUCTION
+    [Test]
+#endif
     procedure ImportTrucksHoldsInactiveTruckForUnpostedSplitPartsOnly()
     var
         DimValue: Record "Dimension Value";

@@ -68,6 +68,8 @@ page 80802 "BAASI Alvys Deductions"
                 field("Settlement Posted"; Rec."Settlement Posted") { }
                 field("Posted DateTime"; Rec."Posted DateTime") { }
                 field("Invoice Already Closed"; Rec."Invoice Already Closed") { }
+                field("Payment Reversed"; Rec."Payment Reversed") { }
+                field("Payment Reversed At"; Rec."Payment Reversed At") { }
                 field("Document Type"; Rec."Document Type") { }
                 field("Document No."; Rec."Document No.")
                 {
@@ -124,11 +126,7 @@ page 80802 "BAASI Alvys Deductions"
                     ErrorText, LineAction : Text;
                     NewLine, IsHandled : Boolean;
                 begin
-                    Rec.TestField("Is Paid", true);
-                    // A split deduction no longer exists in Alvys; its parts carry the settlement.
-                    Rec.TestField("Split in Alvys", false);
-                    Rec.TestField("Settlement Posted", false);
-                    Rec.TestField("Posted Document No.");
+                    AlvysSettlementPoll.TestCanApplyByHand(Rec);
 
                     GenJnlLine.SetRange("BAASI Alvys Deduction Id", Rec."Id");
                     NewLine := GenJnlLine.IsEmpty();

@@ -590,6 +590,7 @@ codeunit 80805 "BAASI Alvys Settlement Poll"
     var
         AlvysEntry: Record "BAASI Alvys Sales Entry";
     begin
+        TestPaymentNotReversed(AlvysDeduction);
         if SettleOnClosedInvoice(AlvysDeduction) then
             exit(InvoiceClosedNotice(AlvysDeduction));
         AlvysEntry.Init();
@@ -597,6 +598,37 @@ codeunit 80805 "BAASI Alvys Settlement Poll"
         AlvysSalesMgt.InsertSettlementEntry(AlvysEntry);
 
         exit(AlvysEntry."Error Message");
+    end;
+
+    /// <summary>
+    /// What the Apply Settled Deduction action on the Alvys Deductions page refuses before it asks
+    /// Alvys for anything.
+    /// </summary>
+    internal procedure TestCanApplyByHand(var AlvysDeduction: Record "BAASI Alvys Deduction")
+    begin
+        AlvysDeduction.TestField("Is Paid", true);
+        // A split deduction no longer exists in Alvys; its parts carry the settlement.
+        AlvysDeduction.TestField("Split in Alvys", false);
+        TestPaymentNotReversed(AlvysDeduction);
+        AlvysDeduction.TestField("Settlement Posted", false);
+        AlvysDeduction.TestField("Posted Document No.");
+    end;
+
+    /// <summary>
+    /// An unapply leaves the deduction's settlement unposted, but the payment that was unapplied
+    /// still stands as an open credit on the customer, so a new settlement line would pay the
+    /// invoice twice. Read from the table: the page can still show the deduction as it was before
+    /// the unapply.
+    /// </summary>
+    local procedure TestPaymentNotReversed(var AlvysDeduction: Record "BAASI Alvys Deduction")
+    var
+        AlvysDeduction2: Record "BAASI Alvys Deduction";
+    begin
+        AlvysDeduction2.SetLoadFields("Payment Reversed", "Posted Document No.");
+        if not AlvysDeduction2.Get(AlvysDeduction."Entry No.") then
+            AlvysDeduction2 := AlvysDeduction;
+        if AlvysDeduction2."Payment Reversed" then
+            Error(PaymentReversedErr, AlvysDeduction2."Posted Document No.");
     end;
 
     /// <summary>
@@ -648,5 +680,6 @@ codeunit 80805 "BAASI Alvys Settlement Poll"
         ScheduledRun, AlvysUnavailable : Boolean;
         // The setup's "Ignore Deductions Before", read once per run.
         RunCutoffDate: Date;
+        PaymentReversedErr: Label 'The payment for this deduction was unapplied or reversed. Re-apply the original payment to sales invoice %1 (Apply Entries), or, only if that payment was reversed, post a new payment for the invoice by hand.', Comment = '%1 = Posted Sales Invoice No.';
         InvoiceAlreadyClosedMsg: Label 'Sales Invoice %1 was already closed when Alvys settled deduction %2, so the settlement counts as done and nothing was written to the payment journal. Check how the invoice was closed: Alvys has taken the deduction from the owner operator as well.', Comment = '%1 = Posted Sales Invoice No., %2 = Deduction Id';
 }
