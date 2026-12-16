@@ -120,6 +120,8 @@ codeunit 89952 "BAASIT Test Run Mgt."
         // with credentials Alvys refuses: not something to do in Production.
         CodeunitIds.Add(Codeunit::"BAASIT Alvys Poll Fail Tests");
         CodeunitIds.Add(Codeunit::"BAASIT Alvys Cutoff Tests");
+        // Posts, unapplies and reverses payments and runs the settlement poll.
+        CodeunitIds.Add(Codeunit::"BAASIT Payment Reversal Tests");
 #endif
         CodeunitIds.Add(Codeunit::"BAASIT Settlement Doc No Tests");
         // The chained end-to-end codeunits are deliberately not here. Their phases have a manual

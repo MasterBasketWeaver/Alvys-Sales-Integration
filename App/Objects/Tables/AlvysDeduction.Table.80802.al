@@ -162,6 +162,18 @@ table 80802 "BAASI Alvys Deduction"
             Editable = false;
             Tooltip = 'Whether the posted sales invoice was already closed, for instance paid by hand, when Alvys settled the deduction. The settlement then counts as done: nothing is written to the payment journal, and an Alvys sales entry records it.';
         }
+        // Alvys cannot take a settled deduction back, so a payment on its invoice being unapplied or
+        // reversed in Business Central is only recorded here, with an Alvys sales entry saying what to do.
+        field(41; "Payment Reversed"; Boolean)
+        {
+            Editable = false;
+            Tooltip = 'Whether a payment applied to the posted sales invoice of this settled deduction has been unapplied or reversed, leaving the invoice open while Alvys still shows the deduction paid. Cleared when the invoice is closed again.';
+        }
+        field(42; "Payment Reversed At"; DateTime)
+        {
+            Editable = false;
+            Tooltip = 'The date and time the payment on the invoice was unapplied or reversed. Blank once the invoice is closed again.';
+        }
     }
 
     keys
@@ -177,6 +189,8 @@ table 80802 "BAASI Alvys Deduction"
         // A posted settlement journal line carries only the deduction Id back to its deduction.
         key(K5; Id) { }
         key(K6; "Split From Entry No.") { }
+        // Few deductions carry the flag; the truck import asks for them on every truck.
+        key(K7; "Payment Reversed") { }
     }
 
     procedure SplitParts(var SplitPart: Record "BAASI Alvys Deduction"): Boolean
