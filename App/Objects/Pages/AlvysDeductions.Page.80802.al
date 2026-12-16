@@ -68,6 +68,8 @@ page 80802 "BAASI Alvys Deductions"
                 field("Settlement Posted"; Rec."Settlement Posted") { }
                 field("Posted DateTime"; Rec."Posted DateTime") { }
                 field("Invoice Already Closed"; Rec."Invoice Already Closed") { }
+                field("Payment Reversed"; Rec."Payment Reversed") { }
+                field("Payment Reversed At"; Rec."Payment Reversed At") { }
                 field("Document Type"; Rec."Document Type") { }
                 field("Document No."; Rec."Document No.")
                 {

@@ -9,7 +9,7 @@ permissionset 89950 "BAASIT Test Perms."
         tabledata "BAASIT E2E Stmt Case" = RIMD,
         tabledata "BAASIT E2E Stmt Leaf" = RIMD,
         tabledata "BAASI Alvys Sales Entry" = RD,
-        tabledata "BAASI Alvys Deduction" = RID,
+        tabledata "BAASI Alvys Deduction" = RIMD,
         tabledata "Sales Invoice Header" = R,
         table "BAASIT Test Result" = X,
         table "BAASIT Test Run" = X,
@@ -31,6 +31,8 @@ permissionset 89950 "BAASIT Test Perms."
         codeunit "BAASIT Alvys Poll Fail Tests" = X,
         codeunit "BAASIT Settlement Doc No Tests" = X,
         codeunit "BAASIT Alvys Cutoff Tests" = X,
+        codeunit "BAASIT Payment Reversal Tests" = X,
+        codeunit "BAASIT Fail Deduction Modify" = X,
         codeunit "BAASIT Fail Settl Batch Commit" = X,
         codeunit "BAASIT RO Post Location" = X,
 #if PRODUCTION

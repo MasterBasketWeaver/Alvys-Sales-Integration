@@ -26,6 +26,7 @@ permissionset 80800 "BAASI Alvys Perms."
         codeunit "BAASI Install" = X,
         codeunit "BAASI Subscribers" = X,
         codeunit "BAASI Upgrade" = X,
+        codeunit "BAASI Payment Reversal Mgt." = X,
         codeunit "BAAPI Json Mgt." = X,
         codeunit "BAAPI REST API Mgt." = X,
         codeunit "Gen. Jnl.-Post Batch" = X;
