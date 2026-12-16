@@ -33,6 +33,7 @@ permissionset 89950 "BAASIT Test Perms."
         codeunit "BAASIT Alvys Cutoff Tests" = X,
         codeunit "BAASIT Payment Reversal Tests" = X,
         codeunit "BAASIT Fail Deduction Modify" = X,
+        codeunit "BAASIT Alvys Timestamp Tests" = X,
         codeunit "BAASIT Fail Settl Batch Commit" = X,
         codeunit "BAASIT RO Post Location" = X,
 #if PRODUCTION
