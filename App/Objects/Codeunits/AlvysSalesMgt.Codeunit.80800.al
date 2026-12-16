@@ -477,7 +477,7 @@ codeunit 80800 "BAASI Alvys Sales Mgt."
         AlvysDeduction.Date := DT2Date(JsonMgt.GetJsonValueAsDateTime(ResponseObj, 'Date'));
         AlvysDeduction."Is Paid" := JsonMgt.GetJsonValueAsBoolean(ResponseObj, 'IsPaid');
         AlvysDeduction."Remaining Amount" := AlvysDeduction.Amount;
-        AlvysDeduction."Alvys Created At" := JsonMgt.GetJsonValueAsDateTime(ResponseObj, 'CreatedAt');
+        AlvysDeduction."Alvys Created At" := AlvysDateTime(ResponseObj, 'CreatedAt');
         AlvysDeduction."Alvys Created By" := CopyStr(JsonMgt.GetJsonValueAsText(ResponseObj, 'CreatedBy'), 1, MaxStrLen(AlvysDeduction."Created By"));
         AlvysDeduction."Document Type" := DocType;
         AlvysDeduction."Document No." := DocNo;
@@ -504,6 +504,38 @@ codeunit 80800 "BAASI Alvys Sales Mgt."
     /// together: paid once every part is paid, applied once every part is applied, and remaining
     /// whatever its parts have left to apply.
     /// </summary>
+    /// <summary>
+    /// A timestamp as Alvys sends it, e.g. 2026-12-15T16:18:53.2300283+00:00. The shared JSON helper reads such
+    /// text in the session's time zone and drops the offset, which stored Alvys times 8 hours late; the XML format
+    /// honours the offset. BC keeps milliseconds only, so the longer fraction Alvys sends is cut to three digits.
+    /// </summary>
+    internal procedure AlvysDateTime(var JsonObj: JsonObject; KeyName: Text): DateTime
+    var
+        Result: DateTime;
+    begin
+        if Evaluate(Result, MillisecondTimestamp(JsonMgt.GetJsonValueAsText(JsonObj, KeyName)), 9) then
+            exit(Result);
+        exit(JsonMgt.GetJsonValueAsDateTime(JsonObj, KeyName));
+    end;
+
+    local procedure MillisecondTimestamp(Timestamp: Text): Text
+    var
+        Dot, ZoneStart, i : Integer;
+    begin
+        Dot := Timestamp.IndexOf('.');
+        if Dot = 0 then
+            exit(Timestamp);
+        ZoneStart := StrLen(Timestamp) + 1;
+        for i := Dot + 1 to StrLen(Timestamp) do
+            if Timestamp[i] in ['+', '-', 'Z', 'z'] then begin
+                ZoneStart := i;
+                break;
+            end;
+        if ZoneStart - Dot - 1 <= 3 then
+            exit(Timestamp);
+        exit(CopyStr(Timestamp, 1, Dot + 3) + CopyStr(Timestamp, ZoneStart));
+    end;
+
     internal procedure UpdateSplitDeduction(SplitPartEntryNo: Integer)
     var
         SplitDeduction, SplitPart, Sibling : Record "BAASI Alvys Deduction";

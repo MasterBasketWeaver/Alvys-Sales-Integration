@@ -122,6 +122,7 @@ codeunit 89952 "BAASIT Test Run Mgt."
         CodeunitIds.Add(Codeunit::"BAASIT Alvys Cutoff Tests");
 #endif
         CodeunitIds.Add(Codeunit::"BAASIT Settlement Doc No Tests");
+        CodeunitIds.Add(Codeunit::"BAASIT Alvys Timestamp Tests");
         // The chained end-to-end codeunits are deliberately not here. Their phases have a manual
         // settlement in the Alvys web UI between them, so they cannot run unattended as part of the
         // suite; RunE2EPhase runs them a phase at a time instead.
