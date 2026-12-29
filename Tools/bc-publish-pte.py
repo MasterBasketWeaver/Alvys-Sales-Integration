@@ -42,7 +42,7 @@ from bc_keep_build import keep_build
 from project_paths import TOOLS
 
 TENANT = "0b8281e8-7af6-4870-bd74-03d5eed3e4a0"
-ENV = os.environ.get("BC_ENV", "MCSandbox_09222026")
+ENV = os.environ.get("BC_ENV", "MCSandbox_Dec_21_2026")
 COMPANY = os.environ.get("BC_COMPANY", "Alvy's Test")
 ROOT = f"https://api.businesscentral.dynamics.com/v2.0/{TENANT}/{ENV}"
 ALC = "/home/bryan/.vscode/extensions/ms-dynamics-smb.al-17.0.2273547/bin/linux/alc"
