@@ -15,7 +15,7 @@ Read-only: only GET requests. Prints a table cut to --width characters per cell,
 --json the full rows as a JSON array. The row count goes to stderr.
 
 Examples:
-  BC_ENV=MCSandbox_09222026 BC_COMPANY="Alvy's Test" Tools/bc-entries.py alvysSalesEntries \\
+  BC_ENV=MCSandbox_Dec_21_2026 BC_COMPANY="Alvy's Test" Tools/bc-entries.py alvysSalesEntries \\
       --filter "errorMessage ne ''" --orderby "entryNo desc" --top 20 --select entryNo,systemCreatedAt,errorMessage
   ... Tools/bc-entries.py alvysDeductions --filter "settlementPosted eq false and isPaid eq true" --json
 """

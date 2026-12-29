@@ -2,7 +2,7 @@
 """Show, hold or resume the Alvys job queue entries (codeunits 80800..80849) in one company.
 
 Usage: bc-job-queue.py show|hold|resume [--company NAME]
-       BC_ENV picks the environment (default MCSandbox_09222026); the company defaults to
+       BC_ENV picks the environment (default MCSandbox_Dec_21_2026); the company defaults to
        Texas Transportation Group.
 
 hold sets every Ready entry On Hold and records which ones it changed; resume sets only those

@@ -3,13 +3,13 @@
     "configurations": [
         //https://businesscentral.dynamics.com/0b8281e8-7af6-4870-bd74-03d5eed3e4a0/admin
         {
-            //https://businesscentral.dynamics.com/0b8281e8-7af6-4870-bd74-03d5eed3e4a0/MCSandbox_09222026
-            "name": "MCSandbox_09222026",
+            //https://businesscentral.dynamics.com/0b8281e8-7af6-4870-bd74-03d5eed3e4a0/MCSandbox_Dec_21_2026
+            "name": "MCSandbox_Dec_21_2026",
             "request": "launch",
             "type": "al",
             "tenant": "0b8281e8-7af6-4870-bd74-03d5eed3e4a0",
             "environmentType": "Sandbox",
-            "environmentName": "MCSandbox_09222026",
+            "environmentName": "MCSandbox_Dec_21_2026",
             "startupObjectId": 89951,
             "startupObjectType": "Page",
             "startupCompany": "Alvy's Test",

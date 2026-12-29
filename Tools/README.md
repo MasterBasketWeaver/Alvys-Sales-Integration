@@ -63,7 +63,7 @@ Each page carries the fields its list page shows (camelCase, e.g. `entryNo`, `er
 `settlementPosted`) plus `systemId` (the key), `systemCreatedAt` and `systemModifiedAt`; the Alvys
 Sales Entry blobs come as text in `requestBody` and `errorStack`. Filter and sort on the server:
 
-    BC_ENV=MCSandbox_09222026 BC_COMPANY="Alvy's Test" Tools/bc-entries.py alvysSalesEntries \
+    BC_ENV=MCSandbox_Dec_21_2026 BC_COMPANY="Alvy's Test" Tools/bc-entries.py alvysSalesEntries \
         --filter "errorMessage ne ''" --orderby "entryNo desc" --top 20 --select entryNo,systemCreatedAt,errorMessage
 
 An environment only has these pages once those app versions are installed there. Until they are
